@@ -112,10 +112,12 @@ SillyTavern/public/scripts/extensions/third-party/scene-panel
 
 Если установлена [Magic Aura](https://github.com/satsvi97/magic-aura), панель отдаёт ей сцену целиком — погоду, место, время суток и тон, — а Aura сама выбирает небо, частицы и затемнение:
 
-- `weather` → частицы: гроза, дождь, снег, град, метель, облачно, ясно;
-- `place` → облик: пустыня, лес, море, город, храм/комната, сад, сакура, парк, лагерь;
-- `timeOfDay` → небо: ночь → звёзды, рассвет → туман, закат → тёплый свет;
+- `weather` → частицы: гроза, дождь, снег, град, метель (сильная погода главнее места); облачно и ясно — только если место и время ничего не говорят;
+- `place` → облик: пустыня, лес, море, город, башня/замок/храм/комната, сад, сакура, парк, лагерь;
+- `timeOfDay` → небо: ночь → звёзды, рассвет → туман, закат → тёплый свет; нейтральная погода это не перебивает;
 - `mood` → затемнение сцены.
+
+Смена сцены идёт плавно: частицы перетекают за ≈0,55 с, небо — за ≈0,8 с.
 
 - включается галочкой **«✨ фон сцены (Magic Aura)»**;
 - сцена меняется сразу по событию панели, без ожидания опроса метаданных;
@@ -301,10 +303,12 @@ SillyTavern/public/scripts/extensions/third-party/scene-panel
 
 Якщо встановлено [Magic Aura](https://github.com/satsvi97/magic-aura), панель віддає їй сцену повністю — погоду, місце, час доби й тон, — а Aura сама обирає небо, частинки та затемнення:
 
-- `weather` → частинки: гроза, дощ, сніг, град, завірюха, хмарно, ясно;
-- `place` → вигляд: пустеля, ліс, море, місто, храм/кімната, сад, сакура, парк, табір;
-- `timeOfDay` → небо: ніч → зірки, світанок → туман, захід → тепле світло;
+- `weather` → частинки: гроза, дощ, сніг, град, завірюха (сильна погода головніша за місце); хмарно й ясно — лише якщо місце і час нічого не кажуть;
+- `place` → вигляд: пустеля, ліс, море, місто, башта/замок/храм/кімната, сад, сакура, парк, табір;
+- `timeOfDay` → небо: ніч → зірки, світанок → туман, захід → тепле світло; нейтральна погода це не перебиває;
 - `mood` → затемнення сцени.
+
+Сцена змінюється плавно: частинки ≈0,55 с, небо ≈0,8 с.
 
 - вмикається галочкою **«✨ фон сцени (Magic Aura)»**;
 - сцена змінюється одразу за подією панелі, без очікування опитування метаданих;
@@ -490,10 +494,12 @@ Om [Weather Background](https://github.com/tankisthuieglot-hue/sillytavern-weath
 
 Om [Magic Aura](https://github.com/satsvi97/magic-aura) är installerad skickar panelen hela scenen till den — väder, plats, tid på dygnet och ton — och Aura väljer himmel, partiklar och mörkläggning själv:
 
-- `weather` → partiklar: åska, regn, snö, hagel, snöstorm, mulet, klart;
-- `place` → utseende: öken, skog, hav, stad, tempel/rum, trädgård, sakura, park, läger;
-- `timeOfDay` → himmel: natt → stjärnor, gryning → dimma, solnedgång → varmt ljus;
+- `weather` → partiklar: åska, regn, snö, hagel, snöstorm (kraftigt väder vinner över platsen); mulet och klart bara när plats och tid inte säger något;
+- `place` → utseende: öken, skog, hav, stad, torn/slott/tempel/rum, trädgård, sakura, park, läger;
+- `timeOfDay` → himmel: natt → stjärnor, gryning → dimma, solnedgång → varmt ljus; neutralt väder tar inte över;
 - `mood` → scenens mörkläggning.
+
+Scenen byts mjukt: partiklar ≈0,55 s, himmel ≈0,8 s.
 
 - aktiveras med kryssrutan **"✨ scenbakgrund (Magic Aura)"**;
 - scenen byts direkt när panelen ändras, utan att vänta på metadata-polling;
@@ -679,10 +685,12 @@ If [Weather Background](https://github.com/tankisthuieglot-hue/sillytavern-weath
 
 If [Magic Aura](https://github.com/satsvi97/magic-aura) is installed, the panel hands it the whole scene — weather, place, time of day and mood — and Aura picks the sky, particles and shade itself:
 
-- `weather` → particles: thunderstorm, rain, snow, hail, blizzard, overcast, clear;
-- `place` → look: desert, forest, sea, city, temple/room, garden, sakura, park, camp;
-- `timeOfDay` → sky: night → stars, dawn → fog, sunset → warm light;
+- `weather` → particles: thunderstorm, rain, snow, hail, blizzard (heavy weather wins over the place); overcast and clear only when place and time say nothing;
+- `place` → look: desert, forest, sea, city, tower/castle/temple/room, garden, sakura, park, camp;
+- `timeOfDay` → sky: night → stars, dawn → fog, sunset → warm light; neutral weather does not override these;
 - `mood` → scene shade.
+
+Scene changes fade smoothly: particles ≈0.55 s, sky ≈0.8 s.
 
 - enabled by the **"✨ scene background (Magic Aura)"** checkbox;
 - the scene changes right on the panel event, without waiting for metadata polling;
