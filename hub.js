@@ -40,11 +40,14 @@
     let modal = null;
 
     const STYLE = `
-    #${BUTTON_ID} { cursor: pointer; padding: 0 4px; font-size: 1.05em; opacity: .85; transition: opacity .15s, transform .15s; }
+    #${BUTTON_ID} { cursor: pointer; padding: 0 4px; font-size: .95em; line-height: 1; opacity: .8; transition: opacity .15s, transform .15s; }
     #${BUTTON_ID}:hover { opacity: 1; transform: scale(1.08); }
-    #${MODAL_ID} { position: fixed; inset: 0; z-index: 30000; display: none; align-items: center; justify-content: center; background: rgba(0,0,0,.55); backdrop-filter: blur(3px); }
-    #${MODAL_ID}.is-open { display: flex; }
-    #${MODAL_ID} .shub-card { width: min(520px, 92vw); max-height: 84vh; overflow: auto; border-radius: 14px; padding: 14px 16px 18px; background: rgba(22,20,28,.97); color: rgb(232,228,240); border: 1px solid rgba(255,255,255,.12); box-shadow: 0 18px 50px rgba(0,0,0,.5); }
+    /* <dialog> живёт в top layer: не зависит от transform и z-index родителей —
+       поэтому окно не уезжает вверх на мобильных темах. */
+    #${MODAL_ID} { display: none; margin: 0; padding: 0; border: 0; width: 100vw; height: 100dvh; max-width: none; max-height: none; background: transparent; color: inherit; }
+    #${MODAL_ID}[open] { display: flex; align-items: center; justify-content: center; }
+    #${MODAL_ID}::backdrop { background: rgba(0,0,0,.55); backdrop-filter: blur(3px); }
+    #${MODAL_ID} .shub-card { width: min(520px, 92vw); max-height: 80dvh; overflow: auto; border-radius: 14px; padding: 14px 16px 18px; background: rgba(22,20,28,.97); color: rgb(232,228,240); border: 1px solid rgba(255,255,255,.12); box-shadow: 0 18px 50px rgba(0,0,0,.5); }
     #${MODAL_ID} .shub-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px; font-size: 1.05em; letter-spacing: .04em; }
     #${MODAL_ID} .shub-close { cursor: pointer; opacity: .6; font-size: 1.3em; line-height: 1; padding: 0 4px; }
     #${MODAL_ID} .shub-close:hover { opacity: 1; }
@@ -144,12 +147,12 @@
     function open() {
         if (!modal) return;
         render();
-        modal.classList.add('is-open');
+        if (!modal.open) modal.showModal();
         loadCatalog();
     }
 
     function close() {
-        if (modal) modal.classList.remove('is-open');
+        if (modal && modal.open) modal.close();
     }
 
     function build() {
@@ -165,19 +168,19 @@
         else document.body.appendChild(btn);
         btn.addEventListener('click', open);
 
-        modal = document.createElement('div');
+        modal = document.createElement('dialog');
         modal.id = MODAL_ID;
         modal.innerHTML = `<div class="shub-card"><div class="shub-head"><span>✦ Selena's Hub</span><span class="shub-close">×</span></div><div class="shub-grid"></div></div>`;
         document.body.appendChild(modal);
         modal.querySelector('.shub-close').addEventListener('click', close);
         modal.addEventListener('click', (e) => { if (e.target === modal) close(); });
-        document.addEventListener('keydown', (e) => { if (e.key === 'Escape') close(); });
+        modal.addEventListener('keydown', (e) => { if (e.key === 'Escape') close(); });
     }
 
     function register(entry) {
         if (!entry || !entry.id) return;
         registry.set(entry.id, entry);
-        if (modal && modal.classList.contains('is-open')) render();
+        if (modal && modal.open) render();
     }
 
     window.SelenaHub = {
