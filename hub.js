@@ -31,7 +31,6 @@
         { id: 'magic-aura', name: 'Magic Aura', icon: '✨', description: 'Сцены, небо и частицы вокруг ответа', repo: 'https://github.com/satsvi97/magic-aura' },
         { id: 'lorebook-sync', name: 'Lorebook Sync', icon: '🕯', description: 'Синхронизация лорбуков с Notion', repo: 'https://github.com/satsvi97/lorebook-sync' },
         { id: 'story-book', name: 'Story Book', icon: '📖', description: 'Книга истории чата в Notion', repo: 'https://github.com/satsvi97/story-book' },
-        { id: 'music-motifs', name: 'Music Motifs', icon: '🎵', description: 'Музыкальные темы сцен', repo: '' },
     ];
 
     const registry = new Map();
@@ -40,7 +39,7 @@
     let modal = null;
 
     const STYLE = `
-    #${BUTTON_ID} { cursor: pointer; padding: 0 4px; font-size: .95em; line-height: 1; opacity: .8; transition: opacity .15s, transform .15s; }
+    #${BUTTON_ID} { cursor: pointer; padding: 0 4px; font-size: .85em; line-height: 1; opacity: .55; order: 99; align-self: center; transition: opacity .15s, transform .15s; }
     #${BUTTON_ID}:hover { opacity: 1; transform: scale(1.08); }
     /* <dialog> живёт в top layer: не зависит от transform и z-index родителей —
        поэтому окно не уезжает вверх на мобильных темах. */
@@ -82,6 +81,27 @@
         if (btn && !btn.classList.contains('openDrawer')) btn.click();
     }
 
+    // Неоткрытое расширение не запускаем — копируем на него ссылку.
+    async function copyLink(url) {
+        try {
+            await navigator.clipboard.writeText(url);
+            return true;
+        } catch (e) { /* нет доступа к буферу — пробуем старый способ */ }
+        try {
+            const ta = document.createElement('textarea');
+            ta.value = url;
+            ta.style.position = 'fixed';
+            ta.style.opacity = '0';
+            document.body.appendChild(ta);
+            ta.select();
+            const ok = document.execCommand('copy');
+            ta.remove();
+            return ok;
+        } catch (e) {
+            return false;
+        }
+    }
+
     function render() {
         if (!modal) return;
         const grid = modal.querySelector('.shub-grid');
@@ -109,9 +129,9 @@
             desc.className = 'shub-desc';
             desc.textContent = item.description || '';
             el.append(icon, name, desc);
-            el.addEventListener('click', () => {
-                close();
+            el.addEventListener('click', async () => {
                 if (item.installed) {
+                    close();
                     const reg = registry.get(item.id);
                     if (reg && typeof reg.open === 'function') {
                         try { reg.open(); } catch (e) { console.error('[selena-hub]', e); }
@@ -119,9 +139,20 @@
                         openDrawer();
                     }
                 } else if (item.present) {
+                    close();
                     openDrawer();
                 } else if (item.repo) {
-                    window.open(item.repo, '_blank', 'noopener');
+                    const ok = await copyLink(item.repo);
+                    if (!ok) {
+                        window.open(item.repo, '_blank', 'noopener');
+                        return;
+                    }
+                    const desc = el.querySelector('.shub-desc');
+                    if (!desc) return;
+                    if (desc.dataset.orig === undefined) desc.dataset.orig = desc.textContent;
+                    desc.textContent = 'ссылка скопирована';
+                    clearTimeout(el._shubTimer);
+                    el._shubTimer = setTimeout(() => { desc.textContent = desc.dataset.orig; }, 1600);
                 }
             });
             grid.appendChild(el);
