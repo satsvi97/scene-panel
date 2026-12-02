@@ -31,6 +31,8 @@ const TAG_PATTERNS = [
     new RegExp(`\\[\\s*${SCENE_WORD}\\s*:\\s*([^\\]\\n]*)\\]`, 'i'),              // [scene: …]
     new RegExp(`\\[\\s*${SCENE_WORD}\\s*[=:]\\s*([^\\]\\n]*)\\]`, 'i'),           // [scene=…]
 ];
+// Обрывок тега без закрывающих скобок — модель не дописала строку (лимит токенов)
+const SCENE_RESIDUE = new RegExp(`\\[\\[?\\s*${SCENE_WORD}\\s*[:=][^\\n]*`, 'gi');
 // Диагностические счётчики (живут до перезагрузки страницы)
 let msgSeen = 0;
 let tagSeen = 0;
@@ -56,6 +58,49 @@ function stripSceneTag(text, tag) {
     out = out.replace(/[ \t]+\n/g, '\n');
     out = out.replace(/\n{3,}/g, '\n\n');
     return out.trimEnd();
+}
+
+/* Тег надо вычищать и из вариантов свайпа: SillyTavern при свайпе подставляет
+   swipes[i] обратно в mes, старый тег возвращается в контекст модели,
+   она его копирует — и сцена откатывается к прошлому месту и персонажам. */
+function cleanMessageTags(message) {
+    if (!message || typeof message !== 'object') return false;
+    let changed = false;
+    const clean = (text) => {
+        if (typeof text !== 'string') return text;
+        let out = text;
+        let tag = findSceneTag(out);
+        while (tag) {
+            out = stripSceneTag(out, tag);
+            tag = findSceneTag(out);
+        }
+        // Обрывок тега без закрывающих скобок (ответ обрезало по лимиту токенов)
+        const residue = out.replace(SCENE_RESIDUE, '');
+        if (residue !== out) {
+            out = residue.replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trimEnd();
+        }
+        if (out === text) return text;
+        changed = true;
+        return out;
+    };
+    message.mes = clean(message.mes);
+    if (Array.isArray(message.swipes)) message.swipes = message.swipes.map(clean);
+    return changed;
+}
+
+// Чистка уже накопленных тегов при открытии чата
+function sanitizeChatTags() {
+    const chat = getContext().chat;
+    if (!Array.isArray(chat)) return;
+    chat.forEach((message, id) => {
+        if (cleanMessageTags(message)) {
+            try {
+                updateMessageBlock(id, message, { rerenderMessage: true });
+            } catch (e) {
+                /* ignore */
+            }
+        }
+    });
 }
 
 const MIN_MONTH = 5;
@@ -91,7 +136,7 @@ const WEATHER_STATES = {
 let weatherRendererPromise = null;
 
 // Версия расширения (дублирует manifest.json для отображения в UI)
-const PANEL_VERSION = '0.13.0';
+const PANEL_VERSION = '0.13.1';
 
 // Встроенная разметка панели. Не зависит от внешнего panel.html и его кэша.
 const PANEL_HTML = `<div class="scene-panel-slider" id="scene_panel_slider">
@@ -964,6 +1009,7 @@ function handleMessage(messageId) {
         }
 
         message.mes = stripSceneTag(message.mes, tag);
+        cleanMessageTags(message);
         updateMessageBlock(messageId, message, { rerenderMessage: true });
         commit();
         recordSnapshot();
@@ -2142,7 +2188,14 @@ jQuery(async () => {
         applyAuraEffect(true);
 
         eventSource.on(event_types.MESSAGE_RECEIVED, handleMessage);
+        eventSource.on(event_types.MESSAGE_SWIPED, (messageId) => {
+            const message = getContext().chat?.[messageId];
+            if (message && cleanMessageTags(message)) {
+                updateMessageBlock(messageId, message, { rerenderMessage: true });
+            }
+        });
         eventSource.on(event_types.CHAT_CHANGED, () => {
+            sanitizeChatTags();
             getState();
             refresh();
             syncPrompt();
