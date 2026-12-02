@@ -87,13 +87,13 @@
         // Сначала установленные, потом остальные.
         const items = [...registry.values()].map((reg) => ({ ...(byId.get(reg.id) || {}), ...reg, installed: true }));
         for (const item of catalog) {
-            if (!registry.has(item.id)) items.push({ ...item, installed: isInstalled(item.id) });
+            if (!registry.has(item.id)) items.push({ ...item, installed: false, present: isInstalled(item.id) });
         }
         grid.textContent = '';
         for (const item of items) {
             const el = document.createElement('button');
             el.type = 'button';
-            el.className = 'shub-item ' + (item.installed ? 'is-on' : isInstalled(item.id) ? 'is-off' : 'is-none');
+            el.className = 'shub-item ' + (item.installed ? 'is-on' : item.present ? 'is-off' : 'is-none');
             el.title = item.description || '';
             el.innerHTML = '';
             const icon = document.createElement('span');
@@ -115,6 +115,8 @@
                     } else {
                         openDrawer();
                     }
+                } else if (item.present) {
+                    openDrawer();
                 } else if (item.repo) {
                     window.open(item.repo, '_blank', 'noopener');
                 }
