@@ -136,7 +136,7 @@ const WEATHER_STATES = {
 let weatherRendererPromise = null;
 
 // Версия расширения (дублирует manifest.json для отображения в UI)
-const PANEL_VERSION = '0.13.1';
+const PANEL_VERSION = '0.13.2';
 
 // Встроенная разметка панели. Не зависит от внешнего panel.html и его кэша.
 const PANEL_HTML = `<div class="scene-panel-slider" id="scene_panel_slider">
@@ -2186,6 +2186,20 @@ jQuery(async () => {
         applyWeatherEffect();
         bindAuraBridge();
         applyAuraEffect(true);
+
+        // Хаб — необязательная надстройка: без hub.js панель работает как обычно
+        try {
+            await import('./hub.js');
+            window.SelenaHub?.register({
+                id: 'scene-panel',
+                name: 'Scene Panel',
+                icon: '🌙',
+                description: 'Состояние сцены и тег [[scene: …]]',
+                open: () => openModal(),
+            });
+        } catch (e) {
+            console.debug('[scene-panel] hub недоступен', e);
+        }
 
         eventSource.on(event_types.MESSAGE_RECEIVED, handleMessage);
         eventSource.on(event_types.MESSAGE_SWIPED, (messageId) => {
