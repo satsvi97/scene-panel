@@ -22,7 +22,7 @@
     if (window.SelenaHub) return;
 
     const CATALOG_URL = 'https://raw.githubusercontent.com/satsvi97/selena-hub/main/catalog.json';
-    const BUTTON_ID = 'selena_hub_button';
+    const WAND_CONTAINER_ID = 'selena_hub_wand_container';
     const MODAL_ID = 'selena_hub_modal';
     const PANEL_ID = 'selena_hub_panel';
 
@@ -40,8 +40,6 @@
     let modal = null;
 
     const STYLE = `
-    #${BUTTON_ID} { cursor: pointer; padding: 0 4px; font-size: .85em; line-height: 1; opacity: .55; order: 99; align-self: center; transition: opacity .15s, transform .15s; }
-    #${BUTTON_ID}:hover { opacity: 1; transform: scale(1.08); }
     /* подсветка блока в шторке — живёт вне модалки */
     .shub-flash { outline: 2px solid rgba(210,190,255,.75); outline-offset: 2px; border-radius: 8px; }
     #${PANEL_ID} { display: none; margin: 0; padding: 0; border: 0; width: 100vw; height: 100dvh; max-width: none; max-height: none; background: transparent; color: inherit; }
@@ -246,18 +244,35 @@
         if (modal && modal.open) modal.close();
     }
 
+    // Пункт в меню расширений (иконка палочки), всегда последним.
+    function ensureMenuEntry() {
+        const menu = document.getElementById('extensionsMenu');
+        if (!menu) return null;
+        let container = document.getElementById(WAND_CONTAINER_ID);
+        if (!container) {
+            container = document.createElement('div');
+            container.id = WAND_CONTAINER_ID;
+            container.className = 'extension_container';
+
+            const item = document.createElement('div');
+            item.id = 'selena_hub_menu_item';
+            item.className = 'list-group-item flex-container flexGap5';
+            item.innerHTML = '<div class="fa-solid fa-star extensionsMenuExtensionButton"></div><span>Selena\'s Hub</span>';
+            item.addEventListener('click', open);
+            container.appendChild(item);
+        }
+        menu.appendChild(container);
+        return container;
+    }
+
     function build() {
         if (document.getElementById(MODAL_ID)) return;
         injectStyle();
 
-        const btn = document.createElement('div');
-        btn.id = BUTTON_ID;
-        btn.title = "Selena's Hub";
-        btn.textContent = '✦';
-        const anchor = document.getElementById('leftSendForm');
-        if (anchor) anchor.appendChild(btn);
-        else document.body.appendChild(btn);
-        btn.addEventListener('click', open);
+        // Кнопку в баре ввода убрали: вход в хаб теперь из меню расширений.
+        ensureMenuEntry();
+        const menuButton = document.getElementById('extensionsMenuButton');
+        if (menuButton) menuButton.addEventListener('click', ensureMenuEntry, true);
 
         modal = document.createElement('dialog');
         modal.id = MODAL_ID;
@@ -275,7 +290,7 @@
     }
 
     window.SelenaHub = {
-        version: '0.1.0',
+        version: '0.1.1',
         register,
         open,
         close,
