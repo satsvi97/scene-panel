@@ -4,11 +4,15 @@ import {
     extension_prompt_types,
     extension_prompt_roles,
     updateMessageBlock,
+    generateRaw,
+    is_send_press,
     eventSource,
     event_types,
 } from '../../../../script.js';
 
 import { getContext } from '../../../st-context.js';
+
+import { collectRebuildMessages, buildRebuildPrompt } from './rebuild.mjs';
 
 import {
     extension_settings,
@@ -68,6 +72,8 @@ function cleanMessageTags(message) {
     let changed = false;
     const clean = (text) => {
         if (typeof text !== 'string') return text;
+        // Быстрый отсев: без слова-маркера регулярки не нужны
+        if (!/scene|сцена|scen/i.test(text)) return text;
         let out = text;
         let tag = findSceneTag(out);
         while (tag) {
@@ -88,19 +94,28 @@ function cleanMessageTags(message) {
     return changed;
 }
 
-// Чистка уже накопленных тегов при открытии чата
-function sanitizeChatTags() {
+// Чистка уже накопленных тегов при открытии чата и перед генерацией.
+// rerender=false — молча вычищаем из контекста, не трогая DOM (дорого при каждом ответе).
+function sanitizeChatTags(rerender = true) {
     const chat = getContext().chat;
     if (!Array.isArray(chat)) return;
+    let changed = 0;
     chat.forEach((message, id) => {
         if (cleanMessageTags(message)) {
-            try {
-                updateMessageBlock(id, message, { rerenderMessage: true });
-            } catch (e) {
-                /* ignore */
+            changed += 1;
+            if (rerender) {
+                try {
+                    updateMessageBlock(id, message, { rerenderMessage: true });
+                } catch (e) {
+                    /* ignore */
+                }
             }
         }
     });
+    if (changed > 0 && getSettings().debug) {
+        console.debug('[scene-panel] убрано scene-тегов из сообщений:', changed);
+    }
+    return changed;
 }
 
 const MIN_MONTH = 5;
@@ -136,7 +151,7 @@ const WEATHER_STATES = {
 let weatherRendererPromise = null;
 
 // Версия расширения (дублирует manifest.json для отображения в UI)
-const PANEL_VERSION = '0.13.7';
+const PANEL_VERSION = '0.13.11';
 
 // Встроенная разметка панели. Не зависит от внешнего panel.html и его кэша.
 const PANEL_HTML = `<div class="scene-panel-slider" id="scene_panel_slider">
@@ -145,6 +160,8 @@ const PANEL_HTML = `<div class="scene-panel-slider" id="scene_panel_slider">
       <div class="scene-panel-settings" id="scene_panel_settings">
     <div class="scene-panel-hint" data-sp-i18n="tagHint"></div>
 
+    <div class="scene-panel-scene-layout">
+    <div class="scene-panel-scene-left">
     <div class="scene-cal" id="scene_panel_cal">
         <div class="scene-cal-head">
             <span class="scene-cal-btn scene-cal-prev" data-sp-title="prevMonth">‹</span>
@@ -169,6 +186,17 @@ const PANEL_HTML = `<div class="scene-panel-slider" id="scene_panel_slider">
         </label>
     </div>
 
+    <div class="scene-panel-stats scene-panel-stats-inline" id="scene_panel_stats_inline">
+        <div class="scene-panel-stats-title" data-sp-i18n="statsTitle">📊 Статистика</div>
+        <div class="scene-panel-stats-body" id="scene_panel_stats_inline_body"></div>
+        <div class="scene-panel-actions scene-panel-actions-row">
+            <div class="menu_button" id="scene_panel_stats_inline_refresh" data-sp-i18n="statsRefresh">обновить</div>
+            <div class="menu_button" id="scene_panel_stats_inline_reset" data-sp-i18n="statsClear">очистить</div>
+        </div>
+    </div>
+    </div>
+
+    <div class="scene-panel-scene-right">
     <label class="scene-panel-field">
         <span data-sp-i18n="date">📅 Дата словами</span>
         <input type="text" data-scene-field="date" data-sp-ph="datePh" placeholder="12-е, месяц Сиреневой Луны">
@@ -221,12 +249,13 @@ const PANEL_HTML = `<div class="scene-panel-slider" id="scene_panel_slider">
         <span data-sp-i18n="diag">🩺 Диагностика</span>
         <div id="scene_panel_status" class="scene-panel-stats scene-panel-status"></div>
         <div class="scene-panel-actions scene-panel-actions-row">
-            <div class="menu_button" id="scene_panel_diag" data-sp-i18n="diagBtn">проверить и восстановить</div>
-            <div class="menu_button" id="scene_panel_reset" data-sp-i18n="reset">сбросить</div>
+            <div class="menu_button" id="scene_panel_rebuild" data-sp-i18n="diagRebuild">🧠 восстановить по контексту</div>
+            <div class="menu_button" id="scene_panel_diag" data-sp-i18n="diagStepBack">↩ шаг назад</div>
         </div>
         <div class="scene-panel-actions scene-panel-actions-row">
             <div class="menu_button" id="scene_panel_test_tag" data-sp-i18n="testTagBtn">тест: пример тега</div>
             <div class="menu_button" id="scene_panel_copy_prompt" data-sp-i18n="copyBtn">скопировать инструкцию</div>
+            <div class="menu_button" id="scene_panel_reset" data-sp-i18n="reset">сбросить</div>
         </div>
         <div id="scene_panel_diag_result" class="scene-panel-hint"></div>
     </div>
@@ -278,6 +307,8 @@ const PANEL_HTML = `<div class="scene-panel-slider" id="scene_panel_slider">
 
     <div class="scene-panel-credit">by ✦ Selena's Tavern ✦</div>
     <div class="scene-panel-version">v${PANEL_VERSION}</div>
+    </div>
+    </div>
       </div>
     </div>
 
@@ -321,7 +352,7 @@ const I18N = {
         session: '⏱ Сессия:',
         minusHour: '− час', plusHour: '+ час', minusDay: '− день', plusDay: '+ день',
         custom: '🏷 Доп. поля (ключ=значение, каждое с новой строки)', customPh: 'сюжет=погоня\nнапряжение=высокое',
-        diag: '🩺 Диагностика', diagBtn: 'проверить и восстановить', reset: 'сбросить',
+        diag: '🩺 Диагностика', diagStepBack: '↩ шаг назад', diagRebuild: '🧠 восстановить по контексту', reset: 'сбросить',
         inject: 'вставлять сцену в промпт', role: 'роль инжекта',
         theme: '🎨 тема панели', themeAuto: 'авто', themeDark: 'тёмная', themeLight: 'светлая',
         floating: 'плавающая панель в чате', wb: '🌦 фон погоды (Weather Background)',
@@ -331,7 +362,7 @@ const I18N = {
         auraManual: 'Magic Aura: выбрана своя сцена — синхронизация на паузе',
         auraMissing: 'Magic Aura не установлена — фон сцены недоступен',
         statsHint: '📊 Статистика этого чата. Свайп вправо или кнопка «✕» — вернуться к сцене.',
-        statsRefresh: 'обновить', statsClear: 'очистить',
+        statsRefresh: 'обновить', statsClear: 'очистить', statsTitle: '📊 Статистика',
         day: 'день', noThreads: 'нет открытых нитей', addToPresent: 'добавить в «рядом»',
         statsEmpty: 'пока пусто — появится по мере обновления сцены',
         statsUpdates: 'обновлений', statsMaxDay: 'макс. день', statsChars: 'чаще рядом',
@@ -340,6 +371,13 @@ const I18N = {
         diagFromTag: '✅ Восстановлено из тега сообщения #{n}.',
         diagFromSnap: '✅ Восстановлено из снимка ({time}).',
         diagNothing: '⚠️ Нечего восстанавливать: тегов и снимков нет.',
+        diagOldest: '⏮ Это самое раннее состояние в истории снимков.',
+        diagRebuildBusy: '⏳ читаю последние сообщения…',
+        diagRebuildOk: '✅ Пересобрано по {n} сообщениям: {fields}.',
+        diagRebuildNoTag: '⚠️ Модель не вернула тег — сцена не изменена.',
+        diagRebuildFail: '⚠️ Не удалось пересобрать сцену: {error}. Попробуй «шаг назад».',
+        diagRebuildEmpty: '⚠️ В последних сообщениях недостаточно данных.',
+        diagRebuildWaiting: '⏳ Дождись конца генерации — потом пересоберу сцену.',
         diagStatus: 'инжект: {inject} · роль: {role} · сообщений: {msgs} · тегов: {tags}',
         stOn: 'вкл', stOff: 'выкл',
         lastTag: 'последний тег: {tag}',
@@ -370,7 +408,7 @@ const I18N = {
         session: '⏱ Session:',
         minusHour: '− hour', plusHour: '+ hour', minusDay: '− day', plusDay: '+ day',
         custom: '🏷 Custom fields (key=value, one per line)', customPh: 'plot=chase\ntension=high',
-        diag: '🩺 Diagnostics', diagBtn: 'check & restore', reset: 'reset',
+        diag: '🩺 Diagnostics', diagStepBack: '↩ step back', diagRebuild: '🧠 rebuild from context', reset: 'reset',
         inject: 'inject scene into prompt', role: 'injection role',
         theme: '🎨 panel theme', themeAuto: 'auto', themeDark: 'dark', themeLight: 'light',
         floating: 'floating panel in chat', wb: '🌦 weather background (Weather Background)',
@@ -380,7 +418,7 @@ const I18N = {
         auraManual: 'Magic Aura: custom scene chosen — sync is paused',
         auraMissing: 'Magic Aura is not installed — scene background unavailable',
         statsHint: '📊 Statistics for this chat. Swipe right or press «✕» to return to the scene.',
-        statsRefresh: 'refresh', statsClear: 'clear',
+        statsRefresh: 'refresh', statsClear: 'clear', statsTitle: '📊 Statistics',
         day: 'day', noThreads: 'no open threads', addToPresent: 'add to present',
         statsEmpty: 'empty so far — will fill as the scene updates',
         statsUpdates: 'updates', statsMaxDay: 'max day', statsChars: 'most present',
@@ -389,6 +427,13 @@ const I18N = {
         diagFromTag: '✅ Restored from tag in message #{n}.',
         diagFromSnap: '✅ Restored from snapshot ({time}).',
         diagNothing: '⚠️ Nothing to restore: no tags and no snapshots.',
+        diagOldest: '⏮ This is the earliest state in the snapshot history.',
+        diagRebuildBusy: '⏳ reading recent messages…',
+        diagRebuildOk: '✅ Rebuilt from {n} messages: {fields}.',
+        diagRebuildNoTag: '⚠️ The model returned no tag — scene unchanged.',
+        diagRebuildFail: '⚠️ Could not rebuild the scene: {error}. Try "step back".',
+        diagRebuildEmpty: '⚠️ Not enough data in recent messages.',
+        diagRebuildWaiting: '⏳ Wait for the current generation to finish, then I can rebuild the scene.',
         diagStatus: 'inject: {inject} · role: {role} · messages: {msgs} · tags: {tags}',
         stOn: 'on', stOff: 'off',
         lastTag: 'last tag: {tag}',
@@ -419,7 +464,7 @@ const I18N = {
         session: '⏱ Сесія:',
         minusHour: '− година', plusHour: '+ година', minusDay: '− день', plusDay: '+ день',
         custom: '🏷 Дод. поля (ключ=значення, кожне з нового рядка)', customPh: 'сюжет=погоня\nнапруга=висока',
-        diag: '🩺 Діагностика', diagBtn: 'перевірити й відновити', reset: 'скинути',
+        diag: '🩺 Діагностика', diagStepBack: '↩ крок назад', diagRebuild: '🧠 відновити за контекстом', reset: 'скинути',
         inject: 'вставляти сцену в промпт', role: 'роль інжекту',
         theme: '🎨 тема панелі', themeAuto: 'авто', themeDark: 'темна', themeLight: 'світла',
         floating: 'плаваюча панель у чаті', wb: '🌦 фон погоди (Weather Background)',
@@ -429,7 +474,7 @@ const I18N = {
         auraManual: 'Magic Aura: обрано власну сцену — синхронізація на паузі',
         auraMissing: 'Magic Aura не встановлена — фон сцени недоступний',
         statsHint: '📊 Статистика цього чату. Свайп вправо або кнопка «✕» — повернутися до сцени.',
-        statsRefresh: 'оновити', statsClear: 'очистити',
+        statsRefresh: 'оновити', statsClear: 'очистити', statsTitle: '📊 Статистика',
         day: 'день', noThreads: 'немає відкритих ниток', addToPresent: 'додати до «поруч»',
         statsEmpty: 'поки порожньо — з\'явиться в міру оновлення сцени',
         statsUpdates: 'оновлень', statsMaxDay: 'макс. день', statsChars: 'найчастіше поруч',
@@ -438,6 +483,13 @@ const I18N = {
         diagFromTag: '✅ Відновлено з тегу повідомлення #{n}.',
         diagFromSnap: '✅ Відновлено зі знімка ({time}).',
         diagNothing: '⚠️ Немає чого відновлювати: тегів і знімків немає.',
+        diagOldest: '⏮ Це найраніший стан в історії знімків.',
+        diagRebuildBusy: '⏳ читаю останні повідомлення…',
+        diagRebuildOk: '✅ Перезібрано за {n} повідомленнями: {fields}.',
+        diagRebuildNoTag: '⚠️ Модель не повернула тег — сцену не змінено.',
+        diagRebuildFail: '⚠️ Не вдалося перезібрати сцену: {error}. Спробуй «крок назад».',
+        diagRebuildEmpty: '⚠️ В останніх повідомленнях недостатньо даних.',
+        diagRebuildWaiting: '⏳ Дочекайся кінця генерації — потім перезберу сцену.',
         diagStatus: 'інжект: {inject} · роль: {role} · повідомлень: {msgs} · тегів: {tags}',
         stOn: 'увімк', stOff: 'вимк',
         lastTag: 'останній тег: {tag}',
@@ -468,7 +520,7 @@ const I18N = {
         session: '⏱ Session:',
         minusHour: '− timme', plusHour: '+ timme', minusDay: '− dag', plusDay: '+ dag',
         custom: '🏷 Egna fält (nyckel=värde, en per rad)', customPh: 'handling=jakt\nspänning=hög',
-        diag: '🩺 Diagnostik', diagBtn: 'kontrollera & återställ', reset: 'nollställ',
+        diag: '🩺 Diagnostik', diagStepBack: '↩ steg tillbaka', diagRebuild: '🧠 återställ från kontexten', reset: 'nollställ',
         inject: 'injicera scenen i prompten', role: 'injektionsroll',
         theme: '🎨 panelens tema', themeAuto: 'auto', themeDark: 'mörkt', themeLight: 'ljust',
         floating: 'flytande panel i chatten', wb: '🌦 vederbakgrund (Weather Background)',
@@ -478,7 +530,7 @@ const I18N = {
         auraManual: 'Magic Aura: egen scen vald — synken är pausad',
         auraMissing: 'Magic Aura är inte installerad — scenbakgrunden är otillgänglig',
         statsHint: '📊 Statistik för denna chatt. Svep åt höger eller tryck «✕» för att gå tillbaka.',
-        statsRefresh: 'uppdatera', statsClear: 'rensa',
+        statsRefresh: 'uppdatera', statsClear: 'rensa', statsTitle: '📊 Statistik',
         day: 'dag', noThreads: 'inga öppna trådar', addToPresent: 'lägg till i närvarande',
         statsEmpty: 'tomt än så länge — fylls på när scenen uppdateras',
         statsUpdates: 'uppdateringar', statsMaxDay: 'högsta dag', statsChars: 'vanligast närvarande',
@@ -487,6 +539,13 @@ const I18N = {
         diagFromTag: '✅ Återställt från tagg i meddelande #{n}.',
         diagFromSnap: '✅ Återställt från ögonblicksbild ({time}).',
         diagNothing: '⚠️ Inget att återställa: inga taggar och inga ögonblicksbilder.',
+        diagOldest: '⏮ Det här är det tidigaste tillståndet i historiken.',
+        diagRebuildBusy: '⏳ läser de senaste meddelandena…',
+        diagRebuildOk: '✅ Återuppbyggd från {n} meddelanden: {fields}.',
+        diagRebuildNoTag: '⚠️ Modellen returnerade ingen tagg — scenen är oförändrad.',
+        diagRebuildFail: '⚠️ Kunde inte återbygga scenen: {error}. Prova "steg tillbaka".',
+        diagRebuildEmpty: '⚠️ För lite data i de senaste meddelandena.',
+        diagRebuildWaiting: '⏳ Vänta tills den pågående genereringen är klar, sedan kan jag återbygga scenen.',
         diagStatus: 'injektion: {inject} · roll: {role} · meddelanden: {msgs} · taggar: {tags}',
         stOn: 'på', stOff: 'av',
         lastTag: 'senaste tagg: {tag}',
@@ -593,7 +652,7 @@ function emptyState() {
 
 function getSettings() {
     if (!extension_settings[MODULE] || typeof extension_settings[MODULE] !== 'object') {
-        extension_settings[MODULE] = { enabled: true, inject: true, role: 'system', floating: true, floatPos: null, weatherIntegration: true, auraIntegration: true, theme: 'auto', lang: 'ru', debug: false, allowDayRollback: false, mobile: true, floatPeek: true, fabPos: null };
+        extension_settings[MODULE] = { enabled: true, inject: true, role: 'system', floating: true, floatPos: null, floatPosMobile: null, weatherIntegration: true, auraIntegration: true, theme: 'auto', lang: 'ru', debug: false, allowDayRollback: false, mobile: true, floatPeek: true, fabPos: null };
     }
     const s = extension_settings[MODULE];
     if (typeof s.enabled !== 'boolean') s.enabled = true;
@@ -609,6 +668,8 @@ function getSettings() {
     if (typeof s.mobile !== 'boolean') s.mobile = true;
     if (typeof s.floatPeek !== 'boolean') s.floatPeek = true;
     if (s.fabPos && (typeof s.fabPos.x !== 'number' || typeof s.fabPos.y !== 'number')) s.fabPos = null;
+    if (s.floatPosMobile && (typeof s.floatPosMobile.x !== 'number' || typeof s.floatPosMobile.y !== 'number')) s.floatPosMobile = null;
+    if (s.floatPos && (typeof s.floatPos.x !== 'number' || typeof s.floatPos.y !== 'number')) s.floatPos = null;
     return s;
 }
 
@@ -804,6 +865,9 @@ function refresh() {
     const $panel = $('#scene_panel_settings');
     if ($panel.length > 0) {
         $panel.find('[data-scene-field]').each(function () {
+            // Не перезаписываем поле, в котором сейчас печатают: иначе пробел/Enter
+            // обрезаются нормализацией и каретка прыгает в конец.
+            if (document.activeElement === this) return;
             const field = $(this).attr('data-scene-field');
             const value = state[field];
             if ($(this).is('textarea') || $(this).is('input')) {
@@ -829,7 +893,8 @@ function refresh() {
         $panel.find('#scene_panel_theme').val(getSettings().theme);
         $panel.find('#scene_panel_elapsed_display').text(elapsedTimeString(state));
         const customText = Object.entries(state.custom || {}).map(([k, v]) => k + '=' + v).join('\n');
-        $panel.find('#scene_panel_custom').val(customText);
+        const $custom = $panel.find('#scene_panel_custom');
+        if (document.activeElement !== $custom[0]) $custom.val(customText);
         renderCalendar('scene_panel_cal');
         renderStats();
         renderStatus();
@@ -1196,12 +1261,14 @@ function renderStatus() {
 }
 
 function renderStats() {
-    const $body = $('#scene_panel_stats_body');
-    if ($body.length === 0) return;
+    const $bodies = $('#scene_panel_stats_body, #scene_panel_stats_inline_body');
+    if ($bodies.length === 0) return;
     const st = getStats();
-    $body.empty();
+    $bodies.empty();
     if (!st.updates) {
-        $body.append($('<div>').addClass('scene-panel-hint').text(t('statsEmpty')));
+        $bodies.each(function () {
+            $(this).append($('<div>').addClass('scene-panel-hint').text(t('statsEmpty')));
+        });
         return;
     }
     const fmt = (list) => list.map(([k, v]) => k + ' (' + v + ')').join(', ');
@@ -1215,7 +1282,10 @@ function renderStats() {
     if (times.length) rows.push(t('statsTimes') + ': ' + fmt(times));
     const weather = topList(st.weather);
     if (weather.length) rows.push(t('statsWeather') + ': ' + fmt(weather));
-    rows.forEach((r) => $body.append($('<div>').text(r)));
+    $bodies.each(function () {
+        const $body = $(this);
+        rows.forEach((r) => $body.append($('<div>').text(r)));
+    });
 }
 
 // ---- Тема панели ----
@@ -1306,7 +1376,8 @@ function applyMobileMode() {
     const $float = $('#scene_panel_float');
     if ($float.length) {
         if (on) {
-            $float.toggleClass('is-peek', !!getSettings().floatPeek);
+            const peek = floatPeekSession === null ? true : floatPeekSession;
+            $float.toggleClass('is-peek', peek);
         } else {
             $float.removeClass('is-peek');
         }
@@ -1439,8 +1510,13 @@ function initKeyboardGuard() {
 
 let panelPage = 0;
 
+// На широком экране статистика живёт под календарём, вторая страница не нужна.
+function isDesktopLayout() {
+    return window.innerWidth >= 900;
+}
+
 function setPanelPage(idx) {
-    panelPage = Math.max(0, Math.min(1, idx));
+    panelPage = isDesktopLayout() ? 0 : Math.max(0, Math.min(1, idx));
     const $track = $('#scene_panel_track');
     if ($track.length === 0) return;
     $track.toggleClass('is-stats', panelPage === 1);
@@ -1554,9 +1630,9 @@ function collectTagsFromRecent(limit) {
     for (let i = chat.length - 1; i >= start; i -= 1) {
         const mes = chat[i]?.mes;
         if (typeof mes !== 'string') continue;
-        const m = mes.match(TAG_RE);
-        if (!m) continue;
-        const patch = parseTag(m[1]);
+        const tag = findSceneTag(mes);
+        if (!tag) continue;
+        const patch = parseTag(tag.body);
         if (patch && Object.keys(patch).length > 0) found.push({ index: i, patch });
     }
     return found;
@@ -1581,7 +1657,9 @@ function restoreStateFrom(obj) {
     applyAuraEffect(true);
 }
 
-// Диагностика: ищет последний тег в истории, иначе — последний снимок
+// Диагностика: откатывает сцену на предыдущее состояние из истории снимков.
+// Тег больше не приоритетнее снимков: свежий тег почти всегда совпадает с текущим
+// состоянием, поэтому кнопка «проверить и восстановить» раньше ничего не меняла.
 function runDiagnostics() {
     const $out = $('#scene_panel_diag_result');
     const tags = collectTagsFromRecent(DIAG_SCAN);
@@ -1590,7 +1668,36 @@ function runDiagnostics() {
     lines.push(tf('diagTags', { n: DIAG_SCAN, count: tags.length }));
     lines.push(tf('diagSnaps', { count: hist.length }));
 
-    if (tags.length > 0) {
+    const cur = snapshotKey(getState());
+    let curIndex = -1;
+    for (let i = hist.length - 1; i >= 0; i -= 1) {
+        if (hist[i].key === cur) {
+            curIndex = i;
+            break;
+        }
+    }
+
+    // 1) предыдущий снимок — обычный «шаг назад»;
+    // 2) если текущего состояния в истории нет — самый свежий отличающийся;
+    // 3) иначе — самый свежий тег (старое поведение).
+    let snap = null;
+    if (curIndex > 0) {
+        snap = hist[curIndex - 1];
+    } else if (curIndex === -1) {
+        for (let i = hist.length - 1; i >= 0; i -= 1) {
+            if (hist[i].key !== cur) {
+                snap = hist[i];
+                break;
+            }
+        }
+    }
+
+    if (snap) {
+        restoreStateFrom(snap.state);
+        lines.push(tf('diagFromSnap', { time: new Date(snap.ts).toLocaleTimeString() }));
+    } else if (curIndex === 0) {
+        lines.push(t('diagOldest'));
+    } else if (tags.length > 0 && curIndex === -1) {
         const latest = tags[0];
         const patch = { ...latest.patch };
         if (patch.custom) {
@@ -1604,10 +1711,6 @@ function runDiagnostics() {
         applyWeatherEffect();
         applyAuraEffect(true);
         lines.push(tf('diagFromTag', { n: latest.index + 1 }));
-    } else if (hist.length > 0) {
-        const snap = hist[hist.length - 1];
-        restoreStateFrom(snap.state);
-        lines.push(tf('diagFromSnap', { time: new Date(snap.ts).toLocaleTimeString() }));
     } else {
         lines.push(t('diagNothing'));
     }
@@ -1615,6 +1718,89 @@ function runDiagnostics() {
     $out.text(lines.join(' '));
     renderStatus();
 }
+
+// Компактная строка текущего состояния для промпта восстановления.
+function stateLineForRebuild(state) {
+    const parts = ['день=' + state.day];
+    if (state.date) parts.push('дата=' + state.date);
+    if (state.place) parts.push('место=' + state.place);
+    if (state.timeOfDay) parts.push('время=' + state.timeOfDay);
+    if (state.weather) parts.push('погода=' + state.weather);
+    if (state.present.length > 0) parts.push('рядом=' + state.present.join(', '));
+    if (state.open.length > 0) parts.push('висит=' + state.open.join('; '));
+    if (state.mood) parts.push('тон=' + state.mood);
+    const extra = Object.entries(state.custom || {}).map(([k, v]) => k + '=' + v);
+    if (extra.length > 0) parts.push('доп: ' + extra.join('; '));
+    return parts.join('; ');
+}
+
+let rebuildBusy = false;
+
+// Тихая генерация: модель читает последние сообщения и возвращает тег.
+// В чат ничего не пишется, сообщения не меняются.
+async function rebuildSceneFromContext() {
+    if (rebuildBusy) return;
+    const $out = $('#scene_panel_diag_result');
+    const $btn = $('#scene_panel_rebuild');
+
+    if (is_send_press) {
+        $out.text(t('diagRebuildWaiting'));
+        return;
+    }
+
+    sanitizeChatTags(false);
+    const messages = collectRebuildMessages(getContext().chat ?? []);
+    if (messages.length === 0) {
+        $out.text(t('diagRebuildEmpty'));
+        return;
+    }
+
+    rebuildBusy = true;
+    $btn.addClass('is-busy').text(t('diagRebuildBusy'));
+    try {
+        const { system, prompt } = buildRebuildPrompt(messages, stateLineForRebuild(getState()));
+        const raw = await generateRaw(prompt, null, false, false, system, 220);
+        const tag = findSceneTag(typeof raw === 'string' ? raw : '');
+        if (!tag) {
+            $out.text(t('diagRebuildNoTag'));
+            return;
+        }
+
+        const patch = parseTag(tag.body);
+        const custom = patch.custom;
+        delete patch.custom;
+        if (Object.keys(patch).length === 0 && !custom) {
+            $out.text(t('diagRebuildNoTag'));
+            return;
+        }
+        // Для сообщения берём названия полей как их вернула модель (место, время…)
+        const fields = tag.body
+            .split(';')
+            .map((part) => part.split('=')[0].trim())
+            .filter(Boolean)
+            .join(', ');
+
+        recordSnapshot();
+        const state = getState();
+        if (custom) Object.assign(state.custom, custom);
+        Object.assign(state, patch);
+        commit();
+        recordSnapshot();
+        syncPrompt();
+        refresh();
+        applyWeatherEffect();
+        applyAuraEffect(true, Boolean(custom && hasAuraField(custom)));
+        $out.text(tf('diagRebuildOk', { n: messages.length, fields }));
+    } catch (e) {
+        console.warn('[scene-panel] rebuild failed', e);
+        $out.text(tf('diagRebuildFail', { error: e?.message || String(e) }));
+    } finally {
+        rebuildBusy = false;
+        $btn.removeClass('is-busy').text(t('diagRebuild'));
+        renderStatus();
+    }
+}
+
 
 // Переводит свободный текст погоды в состояние Weather Background.
 function mapWeatherToState(value) {
@@ -1734,11 +1920,24 @@ function bindAuraBridge() {
 function applyFloatPos() {
     const $f = $('#scene_panel_float');
     if ($f.length === 0) return;
-    const pos = getSettings().floatPos;
-    if (pos && typeof pos.x === 'number' && typeof pos.y === 'number') {
-        $f.css({ left: pos.x + 'px', top: pos.y + 'px', right: 'auto', bottom: 'auto' });
+    // Позиция с ПК не должна управлять карточкой на телефоне
+    const mobile = isMobileUi();
+    const pos = mobile ? getSettings().floatPosMobile : getSettings().floatPos;
+    if (!pos) {
+        // нет сохранённой позиции — штатные right/bottom из CSS
+        $f.css({ left: '', top: '', right: '', bottom: '' });
+        return;
     }
+    const w = $f.outerWidth() || 214;
+    const h = $f.outerHeight() || 44;
+    const x = Math.min(Math.max(4, pos.x), Math.max(4, window.innerWidth - w - 4));
+    const y = Math.min(Math.max(4, pos.y), Math.max(4, window.innerHeight - h - 4));
+    $f.css({ left: x + 'px', top: y + 'px', right: 'auto', bottom: 'auto' });
 }
+
+// Состояние peek на телефоне живёт только в сессии: на ПК оно не нужно,
+// а сохранённое на одном устройстве ломало вид на другом.
+let floatPeekSession = null;
 
 let floatDragDist = 0;
 
@@ -1773,8 +1972,9 @@ function enableDrag() {
         if (!dragging) return;
         floatDragDist = Math.max(floatDragDist, Math.abs(e.clientX - startX) + Math.abs(e.clientY - startY));
         const w = el.offsetWidth;
+        const h = el.offsetHeight;
         const x = Math.max(0, Math.min(window.innerWidth - w - 4, origX + (e.clientX - startX)));
-        const y = Math.max(0, Math.min(window.innerHeight - 44, origY + (e.clientY - startY)));
+        const y = Math.max(0, Math.min(window.innerHeight - h - 4, origY + (e.clientY - startY)));
         el.style.left = x + 'px';
         el.style.top = y + 'px';
         el.style.right = 'auto';
@@ -1788,11 +1988,15 @@ function enableDrag() {
         const rect = el.getBoundingClientRect();
         let left = rect.left;
         // на телефоне прилипаем к ближайшему краю
-        if (isMobileUi() && floatDragDist > 10) {
-            left = rect.left + rect.width / 2 < window.innerWidth / 2 ? 4 : window.innerWidth - rect.width - 4;
-            el.style.left = left + 'px';
+        if (isMobileUi()) {
+            if (floatDragDist > 10) {
+                left = rect.left + rect.width / 2 < window.innerWidth / 2 ? 4 : window.innerWidth - rect.width - 4;
+                el.style.left = left + 'px';
+            }
+            getSettings().floatPosMobile = { x: Math.round(left), y: Math.round(rect.top) };
+        } else {
+            getSettings().floatPos = { x: Math.round(left), y: Math.round(rect.top) };
         }
-        getSettings().floatPos = { x: Math.round(left), y: Math.round(rect.top) };
         try {
             saveSettings();
         } catch (err) {
@@ -1911,8 +2115,10 @@ function bindEvents() {
     });
 
     const $panel = $('#scene_panel_settings');
-    $panel.on('input change', '[data-scene-field]', () => readForm());
-    $panel.on('input change', '#scene_panel_custom', () => readForm());
+    // change, а не input: нормализуем «рядом»/«висит»/доп.поля только после ухода
+    // из поля, чтобы не съедать пробелы, запятые и переводы строк на каждом нажатии.
+    $panel.on('change', '[data-scene-field]', () => readForm());
+    $panel.on('change', '#scene_panel_custom', () => readForm());
     $panel.on('click', '#scene_panel_day_plus', () => shiftDay(1));
     $panel.on('click', '#scene_panel_day_minus', () => shiftDay(-1));
     $panel.on('input', '#scene_panel_month_label', (e) => {
@@ -1944,6 +2150,7 @@ function bindEvents() {
         applyWeatherEffect(true);
         applyAuraEffect(true);
     });
+    $panel.on('click', '#scene_panel_rebuild', () => rebuildSceneFromContext());
     $panel.on('click', '#scene_panel_diag', () => runDiagnostics());
     $panel.on('change', '#scene_panel_inject', (e) => {
         getSettings().inject = !!e.target.checked;
@@ -2073,8 +2280,8 @@ function bindEvents() {
         }
     });
 
-    $('#scene_panel_modal').on('click', '#scene_panel_stats_refresh', () => renderStats());
-    $('#scene_panel_modal').on('click', '#scene_panel_stats_reset', () => {
+    $('#scene_panel_modal').on('click', '#scene_panel_stats_refresh, #scene_panel_stats_inline_refresh', () => renderStats());
+    $('#scene_panel_modal').on('click', '#scene_panel_stats_reset, #scene_panel_stats_inline_reset', () => {
         chat_metadata[STATS_KEY] = null;
         renderStats();
         commit();
@@ -2117,21 +2324,18 @@ function bindEvents() {
     $float.on('click', '.scene-cal-next', () => shiftMonth(1));
     $float.on('click', '#scene_panel_float_collapse', () => {
         $float.toggleClass('is-collapsed');
+        applyFloatPos();
     });
 
-    // На телефоне тап по шапке разворачивает/сворачивает компактный вид
+    // На телефоне тап по шапке разворачивает/сворачивает компактный вид.
+    // Состояние сессионное: на ПК и после перезагрузки телефон снова в peek.
     $float.on('click', '.scene-panel-float-head', (e) => {
         if (e.target.closest('.scene-panel-float-btn')) return;
         if (!isMobileUi()) return;
         if (floatDragDist > 6) return;
-        const s = getSettings();
-        s.floatPeek = !s.floatPeek;
-        try {
-            saveSettings();
-        } catch (err) {
-            /* ignore */
-        }
-        $float.toggleClass('is-peek', s.floatPeek);
+        floatPeekSession = !$float.hasClass('is-peek');
+        $float.toggleClass('is-peek', floatPeekSession);
+        applyFloatPos();
     });
     $float.on('click', '#scene_panel_float_hide', () => {
         getSettings().floating = false;
@@ -2181,6 +2385,9 @@ jQuery(async () => {
         initFab();
         initKeyboardGuard();
         applyLanguage();
+        // Страховка: CHAT_CHANGED мог сработать до того, как расширение повесило
+        // обработчик, и старые теги остались бы в контексте модели.
+        sanitizeChatTags();
         refresh();
         syncPrompt();
         applyWeatherEffect();
@@ -2218,20 +2425,19 @@ jQuery(async () => {
                 applyAuraEffect(true);
             }, 250);
         });
-        eventSource.on(event_types.GENERATION_STARTED, () => syncPrompt());
+        eventSource.on(event_types.GENERATION_STARTED, () => {
+            // Перед каждой генерацией вычищаем теги из истории: иначе модель
+            // копирует старую сцену (таверна/утро) спустя сотни сообщений.
+            sanitizeChatTags(false);
+            syncPrompt();
+        });
         eventSource.on(event_types.MESSAGE_SENT, () => refresh());
 
         window.addEventListener('focus', () => refresh());
         window.addEventListener('resize', () => {
-            const pos = getSettings().floatPos;
-            if (pos) {
-                getSettings().floatPos = {
-                    x: Math.max(0, Math.min(window.innerWidth - 80, pos.x)),
-                    y: Math.max(0, Math.min(window.innerHeight - 44, pos.y)),
-                };
-                applyFloatPos();
-            }
             applyMobileMode();
+            applyFloatPos();
+            if (isDesktopLayout() && panelPage !== 0) setPanelPage(0);
         });
         document.addEventListener('visibilitychange', () => {
             if (!document.hidden) refresh();

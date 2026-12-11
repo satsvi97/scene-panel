@@ -731,12 +731,25 @@
     align-items: stretch;
 }
 
-.scene-panel-actions-row #scene_panel_diag {
-    flex: 1 1 auto;
+.scene-panel-actions-row #scene_panel_rebuild {
+    flex: 2 1 220px;
     min-width: 0;
     white-space: normal;
     line-height: 1.3;
     text-align: center;
+}
+
+.scene-panel-actions-row #scene_panel_diag {
+    flex: 1 1 120px;
+    min-width: 0;
+    white-space: normal;
+    line-height: 1.3;
+    text-align: center;
+}
+
+.scene-panel-actions-row .is-busy {
+    opacity: 0.65;
+    pointer-events: none;
 }
 
 .scene-panel-actions-row #scene_panel_reset {
@@ -1288,6 +1301,31 @@ body.sp-mobile .scene-panel-float.is-peek .scene-panel-float-place {
     margin-bottom: 0;
 }
 
+/* развёрнутая карточка на телефоне: ниже и компактнее */
+body.sp-mobile .scene-panel-float:not(.is-peek) {
+    width: 200px;
+    padding: 7px 8px;
+}
+
+body.sp-mobile .scene-panel-float .scene-cal-compact {
+    margin-bottom: 2px;
+}
+
+body.sp-mobile .scene-panel-float .scene-cal-compact .scene-cal-day {
+    padding: 1px 0;
+    font-size: 9.5px;
+}
+
+body.sp-mobile .scene-panel-float .scene-panel-float-sub,
+body.sp-mobile .scene-panel-float .scene-panel-float-mood {
+    font-size: 10px;
+}
+
+body.sp-mobile .scene-panel-float .scene-panel-float-version,
+body.sp-mobile .scene-panel-float .scene-panel-float-empty {
+    display: none;
+}
+
 /* safe-area и размеры на телефонах */
 @media (max-width: 768px) {
     .scene-panel-float {
@@ -1311,5 +1349,90 @@ body.sp-mobile .scene-panel-float.is-peek .scene-panel-float-place {
 @media (max-width: 420px) {
     body.sp-mobile .scene-panel-float.is-peek {
         width: 168px;
+    }
+}
+
+/* ---- десктоп: горизонтальная карточка, календарь слева, поля справа ---- */
+.scene-panel-scene-left,
+.scene-panel-scene-right {
+    min-width: 0;
+}
+
+.scene-panel-stats-inline {
+    display: none;
+}
+
+@media (min-width: 900px) {
+    .scene-panel-stats-inline {
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+        margin-top: 14px;
+        padding-top: 12px;
+        border-top: 1px solid rgba(160, 150, 220, 0.25);
+    }
+
+    .scene-panel-stats-title {
+        font-weight: 600;
+        font-size: 0.9em;
+        opacity: 0.9;
+    }
+
+    .scene-panel-stats-inline .menu_button {
+        flex: 1 1 0;
+        text-align: center;
+    }
+
+    /* на ПК статистика уже под календарём — вторая страница не нужна */
+    .scene-panel-pager,
+    #scene_panel_page_btn {
+        display: none;
+    }
+
+    .scene-panel-modal-card {
+        max-width: 1080px;
+        height: min(88vh, 920px);
+    }
+
+    .scene-panel-modal-body {
+        flex: 1 1 auto;
+        min-height: 0;
+        display: flex;
+        flex-direction: column;
+    }
+
+    .scene-panel-slider {
+        flex: 1 1 auto;
+        min-height: 0;
+        display: flex;
+        flex-direction: column;
+    }
+
+    .scene-panel-track {
+        flex: 1 1 auto;
+        min-height: 0;
+    }
+
+    .scene-panel-slide {
+        height: 100%;
+        overflow-y: auto;
+        overscroll-behavior: contain;
+    }
+
+    .scene-panel-scene-layout {
+        display: grid;
+        grid-template-columns: minmax(300px, 360px) minmax(0, 1fr);
+        gap: 18px;
+        align-items: start;
+    }
+
+    .scene-panel-scene-left {
+        position: sticky;
+        top: 0;
+        align-self: start;
+    }
+
+    .scene-panel-pager {
+        flex: 0 0 auto;
     }
 }
