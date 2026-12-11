@@ -4,8 +4,6 @@ import {
     extension_prompt_types,
     extension_prompt_roles,
     updateMessageBlock,
-    generateRaw,
-    is_send_press,
     eventSource,
     event_types,
 } from '../../../../script.js';
@@ -151,7 +149,7 @@ const WEATHER_STATES = {
 let weatherRendererPromise = null;
 
 // Версия расширения (дублирует manifest.json для отображения в UI)
-const PANEL_VERSION = '0.13.12';
+const PANEL_VERSION = '0.13.13';
 
 // Встроенная разметка панели. Не зависит от внешнего panel.html и его кэша.
 const PANEL_HTML = `<div class="scene-panel-slider" id="scene_panel_slider">
@@ -1734,6 +1732,20 @@ function stateLineForRebuild(state) {
     return parts.join('; ');
 }
 
+// Тихая генерация совместимо с 1.12 и 1.13+: новый API принимает объект,
+// старый — позиционные аргументы. getContext() есть в обеих ветках.
+async function quietGenerate(prompt, systemPrompt) {
+    const ctx = getContext();
+    if (typeof ctx.generateRaw === 'function') {
+        return ctx.generateRaw({ prompt, systemPrompt });
+    }
+    const mod = await import('../../../../script.js');
+    if (typeof mod.generateRaw === 'function') {
+        return mod.generateRaw(prompt, null, false, false, systemPrompt, 220);
+    }
+    throw new Error('generateRaw недоступен');
+}
+
 let rebuildBusy = false;
 
 // Тихая генерация: модель читает последние сообщения и возвращает тег.
@@ -1743,7 +1755,7 @@ async function rebuildSceneFromContext() {
     const $out = $('#scene_panel_diag_result');
     const $btn = $('#scene_panel_rebuild');
 
-    if (is_send_press) {
+    if (document.body.dataset.generating === 'true') {
         $out.text(t('diagRebuildWaiting'));
         return;
     }
@@ -1759,7 +1771,7 @@ async function rebuildSceneFromContext() {
     $btn.addClass('is-busy').text(t('diagRebuildBusy'));
     try {
         const { system, prompt } = buildRebuildPrompt(messages, stateLineForRebuild(getState()));
-        const raw = await generateRaw(prompt, null, false, false, system, 220);
+        const raw = await quietGenerate(prompt, system);
         const tag = findSceneTag(typeof raw === 'string' ? raw : '');
         if (!tag) {
             $out.text(t('diagRebuildNoTag'));
