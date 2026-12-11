@@ -60,7 +60,7 @@
     #${MODAL_ID} .shub-item .shub-icon { font-size: 1.6em; line-height: 1; }
     #${MODAL_ID} .shub-item .shub-name { font-size: .92em; }
     #${MODAL_ID} .shub-item .shub-desc { font-size: .72em; opacity: .6; }
-    #${MODAL_ID} .shub-item.is-off { filter: grayscale(1); opacity: .45; }
+    #${MODAL_ID} .shub-item.is-off { opacity: .8; }
     #${MODAL_ID} .shub-item.is-none { filter: grayscale(1); opacity: .32; }
     #${MODAL_ID} .shub-item.is-on:hover { border-color: rgba(255,255,255,.28); background: rgba(255,255,255,.09); }
     #${MODAL_ID} .shub-item.is-off:hover, #${MODAL_ID} .shub-item.is-none:hover { opacity: .65; }
@@ -74,11 +74,31 @@
         document.head.appendChild(style);
     }
 
-    function isInstalled(id) {
+    function hubSettings() {
+        try {
+            const ctx = window.SillyTavern?.getContext?.();
+            if (ctx && ctx.extensionSettings) return ctx.extensionSettings;
+        } catch (e) { /* ignore */ }
+        return window.extension_settings || null;
+    }
+
+    function isInstalled(id, name) {
         if (registry.has(id)) return true;
-        // Эвристика: расширение писало свои настройки, значит оно стоит, но не зарегистрировалось.
-        const settings = window.extension_settings;
-        return !!(settings && Object.prototype.hasOwnProperty.call(settings, id));
+
+        const settings = hubSettings();
+        if (settings && Object.prototype.hasOwnProperty.call(settings, id)) return true;
+
+        // Установленное расширение всегда оставляет загруженный скрипт
+        // или ресурс с именем своей папки — так ловим и те, что не пишут настройки.
+        const needles = [id, name].filter(Boolean).map(String);
+        const inUrl = (url) => needles.some((n) => url.includes('/' + n + '/'));
+        if ([...document.querySelectorAll('script[src]')].some((s) => inUrl(s.getAttribute('src') || ''))) return true;
+        try {
+            const entries = performance.getEntriesByType('resource') || [];
+            if (entries.some((e) => inUrl(e.name))) return true;
+        } catch (e) { /* ignore */ }
+
+        return !!findSettingsBlock({ id, name });
     }
 
     function openDrawer() {
@@ -176,7 +196,7 @@
         // Сначала установленные, потом остальные.
         const items = [...registry.values()].map((reg) => ({ ...(byId.get(reg.id) || {}), ...reg, installed: true }));
         for (const item of catalog) {
-            if (!registry.has(item.id)) items.push({ ...item, installed: false, present: isInstalled(item.id) });
+            if (!registry.has(item.id)) items.push({ ...item, installed: false, present: isInstalled(item.id, item.name) });
         }
         grid.textContent = '';
         for (const item of items) {
@@ -290,7 +310,7 @@
     }
 
     window.SelenaHub = {
-        version: '0.1.1',
+        version: '0.1.2',
         register,
         open,
         close,
