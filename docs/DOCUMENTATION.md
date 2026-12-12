@@ -68,9 +68,8 @@ import { extension_settings, renderExtensionTemplateAsync, saveMetadataDebounced
 
 | Событие | Обработчик |
 |---|---|
-| `MESSAGE_RECEIVED` | `handleMessage(id)` — парсинг тега, обновление состояния, удаление тега из текста. |
-| `CHAT_CHANGED` | `sanitizeChatTags()` (вычистить старые теги из истории), перечитать состояние, `refresh()`, `syncPrompt()`, через 250 мс — `applyWeatherEffect()`. |
-| `GENERATION_STARTED` | `sanitizeChatTags(false)` — вычистить теги и обрывки из контекста перед отправкой модели (иначе она копирует сцену из старого сообщения), затем `syncPrompt()` — гарантировать свежий инжект. |
+| `MESSAGE_RECEIVED` | `handleMessage(id)` — парсинг тега, обновление состояния, удаление тега из текста. || `CHAT_CHANGED` | `sanitizeChatTags()` (вычистить старые теги из истории), перечитать состояние, `refresh()`, `syncPrompt()`, через 250 мс — `applyWeatherEffect()`. |
+| `GENERATION_STARTED` | `sanitizeChatTags(false)` — вычистить теги и обрывки из контекста перед отправкой модели (иначе она копирует сцену из старого сообщения); `saveBaseline(id)` — запомнить состояние «до этого сообщения» для свайпов; `syncPrompt()`. |
 | `MESSAGE_SENT` | `refresh()` — обновить UI. |
 | `window.focus` | `refresh()`. |
 | `window.resize` | клампинг позиции плавающей карточки. |
@@ -119,6 +118,17 @@ import { extension_settings, renderExtensionTemplateAsync, saveMetadataDebounced
 - снимок добавляется только если его `key` отличается от последнего;
 - при переполнении самый старый вытесняется (`shift`);
 - снимок делается **перед «сбросить»**, поэтому сброс откатываемый.
+
+### 3.2.1 База свайпа — `chat_metadata.scene_panel_before`
+
+```js
+{ id: 372, state: { …копия состояния ДО генерации сообщения 372… } }
+```
+
+- пишется в `GENERATION_STARTED` для того сообщения, которое сейчас перегенерируют (`swipe`, `regenerate`, `continue`) или создают;
+- при `MESSAGE_RECEIVED` состояние **сначала откатывается** к базе, потом применяется тег нового варианта;
+- поэтому теги отклонённых свайпов больше не накапливаются, а свайп без тега возвращает сцену к исходной;
+- ручная правка поля (`readForm`) и смена чата сбрасывают базу — человек главнее модели.
 
 ### 3.3 Статистика — `chat_metadata.scene_panel_stats`
 

@@ -149,7 +149,7 @@ const WEATHER_STATES = {
 let weatherRendererPromise = null;
 
 // Версия расширения (дублирует manifest.json для отображения в UI)
-const PANEL_VERSION = '0.13.16';
+const PANEL_VERSION = '0.13.17';
 
 // Встроенная разметка панели. Не зависит от внешнего panel.html и его кэша.
 const PANEL_HTML = `<div class="scene-panel-slider" id="scene_panel_slider">
@@ -940,6 +940,8 @@ function refresh() {
 
 function readForm() {
     const state = getState();
+    // Ручная правка главнее свайпов: базовую копию больше не откатываем.
+    delete chat_metadata[BEFORE_KEY];
     const customBefore = JSON.stringify(state.custom || {});
     const read = (field) => {
         const $el = $('#scene_panel_settings [data-scene-field="' + field + '"]');
@@ -1074,8 +1076,18 @@ function handleMessage(messageId) {
         msgSeen += 1;
         renderStatus();
 
+        // Свайп: возвращаем состояние к тому, что было до этого сообщения,
+        // иначе правки отклонённых вариантов остаются в сцене.
+        const restored = restoreBaseline(messageId);
+
         const tag = findSceneTag(message.mes);
         if (!tag) {
+            if (restored) {
+                commit();
+                syncPrompt();
+                refresh();
+                applyWeatherEffect();
+            }
             if (getSettings().debug) {
                 console.debug('[scene-panel] тег не найден в сообщении #' + messageId, {
                     length: message.mes.length,
@@ -1208,6 +1220,25 @@ const HISTORY_KEY = MODULE + '_history';
 const MAX_SNAPSHOTS = 20;
 const DIAG_SCAN = 12;
 const STATS_KEY = MODULE + '_stats';
+const BEFORE_KEY = MODULE + '_before';
+
+// Состояние до генерации последнего сообщения. Нужно для свайпов:
+// каждый вариант считается от состояния «до этого сообщения», иначе теги
+// отклонённых свайпов накапливаются, и сцена уползает сама по себе.
+function saveBaseline(id) {
+    const before = chat_metadata[BEFORE_KEY];
+    if (before && before.id === id) return;
+    chat_metadata[BEFORE_KEY] = { id, state: JSON.parse(JSON.stringify(getState())) };
+}
+
+function restoreBaseline(id) {
+    const before = chat_metadata[BEFORE_KEY];
+    if (!before || before.id !== id || !before.state) return false;
+    const locked = getState().locked;
+    Object.assign(getState(), JSON.parse(JSON.stringify(before.state)));
+    getState().locked = locked;
+    return true;
+}
 
 // ---- Статистика сессии ----
 
@@ -2523,6 +2554,7 @@ jQuery(async () => {
             }
         });
         eventSource.on(event_types.CHAT_CHANGED, () => {
+            delete chat_metadata[BEFORE_KEY];
             sanitizeChatTags();
             getState();
             refresh();
@@ -2532,10 +2564,14 @@ jQuery(async () => {
                 applyAuraEffect(true);
             }, 250);
         });
-        eventSource.on(event_types.GENERATION_STARTED, () => {
+        eventSource.on(event_types.GENERATION_STARTED, (type) => {
             // Перед каждой генерацией вычищаем теги из истории: иначе модель
             // копирует старую сцену (таверна/утро) спустя сотни сообщений.
             sanitizeChatTags(false);
+            const chat = getContext().chat || [];
+            const last = chat.length - 1;
+            const rerun = type === 'swipe' || type === 'regenerate' || type === 'continue';
+            saveBaseline(rerun && last >= 0 ? last : chat.length);
             syncPrompt();
         });
         eventSource.on(event_types.MESSAGE_SENT, () => refresh());
