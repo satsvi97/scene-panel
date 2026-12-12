@@ -1,4 +1,4 @@
-{
+﻿{
   "display_name": "✦ SCENE PANEL ✦",
   "loading_order": 100,
   "requires": [],
@@ -6,7 +6,7 @@
   "js": "index.js",
   "css": "style.css",
   "author": "satsvi97",
-  "version": "0.13.14",
+  "version": "0.13.15",
   "homePage": "https://github.com/satsvi97/scene-panel",
   "auto_update": false
 }

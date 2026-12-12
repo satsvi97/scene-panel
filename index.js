@@ -1,4 +1,4 @@
-import {
+﻿import {
     chat_metadata,
     setExtensionPrompt,
     extension_prompt_types,
@@ -149,7 +149,7 @@ const WEATHER_STATES = {
 let weatherRendererPromise = null;
 
 // Версия расширения (дублирует manifest.json для отображения в UI)
-const PANEL_VERSION = '0.13.14';
+const PANEL_VERSION = '0.13.15';
 
 // Встроенная разметка панели. Не зависит от внешнего panel.html и его кэша.
 const PANEL_HTML = `<div class="scene-panel-slider" id="scene_panel_slider">
@@ -1258,6 +1258,43 @@ function renderStatus() {
     $box.append($('<div>').text(last));
 }
 
+// Одна категория: заголовок + строки с полосками (доля от максимума)
+function statBlock(title, list) {
+    const block = document.createElement('div');
+    block.className = 'sp-stat-block';
+    const head = document.createElement('div');
+    head.className = 'sp-stat-title';
+    head.textContent = title;
+    block.append(head);
+
+    const max = list[0][1] || 1;
+    for (const [name, value] of list) {
+        const row = document.createElement('div');
+        row.className = 'sp-stat-row';
+
+        const line = document.createElement('div');
+        line.className = 'sp-stat-line';
+        const label = document.createElement('span');
+        label.className = 'sp-stat-name';
+        label.textContent = name;
+        label.title = name;
+        const count = document.createElement('span');
+        count.className = 'sp-stat-val';
+        count.textContent = value;
+        line.append(label, count);
+
+        const track = document.createElement('div');
+        track.className = 'sp-stat-track';
+        const fill = document.createElement('i');
+        fill.style.width = Math.max(6, Math.round((value / max) * 100)) + '%';
+        track.append(fill);
+
+        row.append(line, track);
+        block.append(row);
+    }
+    return block;
+}
+
 function renderStats() {
     const $bodies = $('#scene_panel_stats_body, #scene_panel_stats_inline_body');
     if ($bodies.length === 0) return;
@@ -1269,20 +1306,36 @@ function renderStats() {
         });
         return;
     }
-    const fmt = (list) => list.map(([k, v]) => k + ' (' + v + ')').join(', ');
-    const rows = [];
-    rows.push(t('statsUpdates') + ': ' + st.updates + ' · ' + t('statsMaxDay') + ': ' + st.maxDay);
-    const chars = topList(st.chars);
-    if (chars.length) rows.push(t('statsChars') + ': ' + fmt(chars));
-    const places = topList(st.places);
-    if (places.length) rows.push(t('statsPlaces') + ': ' + fmt(places));
-    const times = topList(st.times);
-    if (times.length) rows.push(t('statsTimes') + ': ' + fmt(times));
-    const weather = topList(st.weather);
-    if (weather.length) rows.push(t('statsWeather') + ': ' + fmt(weather));
+
+    const root = document.createElement('div');
+    root.className = 'sp-stats';
+
+    const kpis = document.createElement('div');
+    kpis.className = 'sp-stat-kpis';
+    for (const [value, label] of [[st.updates, t('statsUpdates')], [st.maxDay, t('statsMaxDay')]]) {
+        const kpi = document.createElement('div');
+        kpi.className = 'sp-stat-kpi';
+        const num = document.createElement('b');
+        num.textContent = value;
+        const cap = document.createElement('span');
+        cap.textContent = label;
+        kpi.append(num, cap);
+        kpis.append(kpi);
+    }
+    root.append(kpis);
+
+    const sections = [
+        ['📍 ' + t('statsPlaces'), topList(st.places, 4)],
+        ['👥 ' + t('statsChars'), topList(st.chars, 4)],
+        ['🕐 ' + t('statsTimes'), topList(st.times, 4)],
+        ['☁️ ' + t('statsWeather'), topList(st.weather, 3)],
+    ];
+    for (const [title, list] of sections) {
+        if (list.length) root.append(statBlock(title, list));
+    }
+
     $bodies.each(function () {
-        const $body = $(this);
-        rows.forEach((r) => $body.append($('<div>').text(r)));
+        this.append(root.cloneNode(true));
     });
 }
 
