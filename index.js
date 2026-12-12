@@ -149,7 +149,7 @@ const WEATHER_STATES = {
 let weatherRendererPromise = null;
 
 // Версия расширения (дублирует manifest.json для отображения в UI)
-const PANEL_VERSION = '0.13.15';
+const PANEL_VERSION = '0.13.16';
 
 // Встроенная разметка панели. Не зависит от внешнего panel.html и его кэша.
 const PANEL_HTML = `<div class="scene-panel-slider" id="scene_panel_slider">
@@ -200,7 +200,7 @@ const PANEL_HTML = `<div class="scene-panel-slider" id="scene_panel_slider">
         <input type="text" data-scene-field="date" data-sp-ph="datePh" placeholder="12-е, месяц Сиреневой Луны">
     </label>
     <label class="scene-panel-field">
-        <span data-sp-i18n="place">📍 Место</span>
+        <span><span data-sp-i18n="place">📍 Место</span> <span class="scene-panel-lock" id="scene_panel_lock_place" data-sp-title="lockPlace" role="button" tabindex="0">🔓</span></span>
         <input type="text" data-scene-field="place" data-sp-ph="placePh" placeholder="Дворец Ночи, покои Ризанда">
     </label>
     <div class="scene-panel-row">
@@ -384,6 +384,8 @@ const I18N = {
         copyOk: '✅ Скопирована только инструкция (без строки состояния) — вставьте в Author\'s Note.',
         dayRollback: 'разрешать откат дня назад',
         mobileMode: '📱 мобильный режим (FAB + компактный календарь)',
+        lockPlace: '📍 Закрепить место — тег ИИ не сможет его изменить',
+        unlockPlace: '📍 Открепить место — ИИ снова может его менять',
         copyFail: '⚠️ Не удалось скопировать. Текст инструкции выведен в консоль.',
         debug: '🐞 отладка в консоль',
         slideScene: 'сцена', slideStats: 'статистика',
@@ -440,6 +442,8 @@ const I18N = {
         copyOk: '✅ Instruction copied (without the state line) — paste it into Author\'s Note.',
         dayRollback: 'allow rolling the day back',
         mobileMode: '📱 mobile mode (FAB + compact calendar)',
+        lockPlace: '📍 Lock the place — the AI tag cannot change it',
+        unlockPlace: '📍 Unlock the place — the AI can change it again',
         copyFail: '⚠️ Copy failed. The instruction text was printed to the console.',
         debug: '🐞 console debug',
         slideScene: 'scene', slideStats: 'statistics',
@@ -496,6 +500,8 @@ const I18N = {
         copyOk: '✅ Скопійовано лише інструкцію (без рядка стану) — вставте в Author\'s Note.',
         dayRollback: 'дозволяти відкат дня назад',
         mobileMode: '📱 мобільний режим (FAB + компактний календар)',
+        lockPlace: '📍 Закріпити місце — тег ШІ не зможе його змінити',
+        unlockPlace: '📍 Відкріпити місце — ШІ знову може його змінювати',
         copyFail: '⚠️ Не вдалося скопіювати. Текст інструкції виведено в консоль.',
         debug: '🐞 відлагодження в консоль',
         slideScene: 'сцена', slideStats: 'статистика',
@@ -552,6 +558,8 @@ const I18N = {
         copyOk: '✅ Endast instruktionen kopierades (utan tillståndsraden) — klistra in den i Author\'s Note.',
         dayRollback: 'tillåt att dagen går bakåt',
         mobileMode: '📱 mobilläge (FAB + kompakt kalender)',
+        lockPlace: '📍 Lås platsen — AI-taggen kan inte ändra den',
+        unlockPlace: '📍 Lås upp platsen — AI:n kan ändra den igen',
         copyFail: '⚠️ Kunde inte kopiera. Instruktionstexten skrevs ut i konsolen.',
         debug: '🐞 konsolldebug',
         slideScene: 'scen', slideStats: 'statistik',
@@ -645,6 +653,7 @@ function emptyState() {
         sessionHour: 0,
         sessionMinute: 0,
         custom: {},
+        locked: [],
     };
 }
 
@@ -699,7 +708,20 @@ function getState() {
     const sm = Number(s.sessionMinute);
     s.sessionMinute = Number.isFinite(sm) && sm >= 0 && sm <= 59 ? Math.round(sm) : 0;
     if (!s.custom || typeof s.custom !== 'object' || Array.isArray(s.custom)) s.custom = {};
+    if (!Array.isArray(s.locked)) s.locked = [];
+    s.locked = s.locked.filter((x) => x === 'place');
     return s;
+}
+
+// Поле, которое тег ИИ не имеет права менять (закреплено пользователем)
+function isLocked(field) {
+    return getState().locked.includes(field);
+}
+
+// Выкидывает из патча закреплённые поля — и для тегов ИИ, и для пересборки
+function respectLocks(patch) {
+    for (const field of getState().locked) delete patch[field];
+    return patch;
 }
 
 function monthIndex(state) {
@@ -781,7 +803,10 @@ function sceneText(state) {
     if (customKeys.length > 0) {
         parts.push('доп: ' + customKeys.map((k) => k + '=' + state.custom[k]).join('; '));
     }
-    return parts.join('. ') + '. Это текущее состояние сцены. ' + sceneInstructionText();
+    const lockNote = isLocked('place')
+        ? ' Место закреплено пользователем: не меняй его, даже если в истории есть другие локации.'
+        : '';
+    return parts.join('. ') + '. Это текущее состояние сцены. Продолжай именно эту сцену — не начинай её заново в другом месте и не пересказывай прошлые сцены. Место меняется только тогда, когда в ответе прямо описан переход.' + lockNote + ' ' + sceneInstructionText();
 }
 
 // Только требование к формату — без состояния сцены (для Author's Note)
@@ -875,6 +900,13 @@ function refresh() {
         });
         $('#scene_panel_day_label').text(t('day') + ' ' + state.day);
         $('#scene_panel_day_compact').text(t('day') + ' ' + state.day);
+        const locked = isLocked('place');
+        const lockKey = locked ? 'unlockPlace' : 'lockPlace';
+        $('#scene_panel_lock_place')
+            .text(locked ? '🔒' : '🔓')
+            .toggleClass('is-locked', locked)
+            .attr('data-sp-title', lockKey)
+            .attr('title', t(lockKey));
         $('#scene_panel_enabled').prop('checked', isEnabled());
         $('#scene_panel_topbtn').toggle(isEnabled());
         $panel.find('#scene_panel_month_label').val(state.monthLabel);
@@ -1063,6 +1095,7 @@ function handleMessage(messageId) {
             Object.assign(getState().custom, patch.custom);
             delete patch.custom;
         }
+        respectLocks(patch);
         if (Object.keys(patch).length > 0) {
             Object.assign(getState(), patch);
         }
@@ -1755,6 +1788,7 @@ function runDiagnostics() {
             Object.assign(getState().custom, patch.custom);
             delete patch.custom;
         }
+        respectLocks(patch);
         Object.assign(getState(), patch);
         commit();
         syncPrompt();
@@ -2184,6 +2218,14 @@ function bindEvents() {
     // из поля, чтобы не съедать пробелы, запятые и переводы строк на каждом нажатии.
     $panel.on('change', '[data-scene-field]', () => readForm());
     $panel.on('change', '#scene_panel_custom', () => readForm());
+    $panel.on('click', '#scene_panel_lock_place', (e) => {
+        e.preventDefault();
+        const st = getState();
+        st.locked = isLocked('place') ? st.locked.filter((x) => x !== 'place') : ['place'];
+        commit();
+        refresh();
+        syncPrompt();
+    });
     $panel.on('click', '#scene_panel_day_plus', () => shiftDay(1));
     $panel.on('click', '#scene_panel_day_minus', () => shiftDay(-1));
     $panel.on('input', '#scene_panel_month_label', (e) => {

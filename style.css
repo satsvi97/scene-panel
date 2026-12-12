@@ -1101,6 +1101,23 @@
     margin-bottom: 2px;
 }
 
+/* 🔒 закрепление места — тег ИИ не перетирает поле */
+.scene-panel-lock {
+    cursor: pointer;
+    opacity: 0.55;
+    font-size: 0.9em;
+    user-select: none;
+}
+
+.scene-panel-lock:hover {
+    opacity: 0.9;
+}
+
+.scene-panel-lock.is-locked {
+    opacity: 1;
+    filter: drop-shadow(0 0 4px rgba(206, 168, 255, 0.8));
+}
+
 .scene-panel-modal[data-sp-theme="light"] .scene-panel-status {
     color: #4a3f78;
     opacity: 0.9;
