@@ -7,7 +7,7 @@
 📖 [Документация / Documentation](docs/DOCUMENTATION.md) · 🧪 [План тестирования / Test plan](docs/TESTPLAN.md)
 
 ![version](https://img.shields.io/badge/version-0.13.0-b8b8ff?style=flat-square)
-![license](https://img.shields.io/badge/license-MIT-a99bf5?style=flat-square)
+![license](https://img.shields.io/badge/license-CC%20BY--NC--ND%204.0-a99bf5?style=flat-square)
 ![platform](https://img.shields.io/badge/SillyTavern-extension-7c6ee0?style=flat-square)
 
 ---
@@ -195,9 +195,9 @@ SillyTavern/public/scripts/extensions/third-party/scene-panel
 
 ### 📜 Лицензия
 
-**MIT** © 2026 Selena's Tavern (satsvi97) — см. [LICENSE](LICENSE).
+**CC BY-NC-ND 4.0** © 2026 Selena's Tavern (satsvi97) — см. [LICENSE](LICENSE).
 
-Можно свободно использовать, изменять, распространять и встраивать в свои проекты, при условии сохранения уведомления об авторстве.
+Можно бесплатно использовать и распространять только без изменений и с указанием авторства (© Selena's Tavern). Продавать, менять и публиковать переделки нельзя. Автор может выдать отдельное разрешение.
 
 > ✦ Сделано с любовью для **Selena's Tavern** ✦
 
@@ -386,9 +386,9 @@ SillyTavern/public/scripts/extensions/third-party/scene-panel
 
 ### 📜 Ліцензія
 
-**MIT** © 2026 Selena's Tavern (satsvi97) — див. [LICENSE](LICENSE).
+**CC BY-NC-ND 4.0** © 2026 Selena's Tavern (satsvi97) — див. [LICENSE](LICENSE).
 
-Можна вільно використовувати, змінювати, поширювати й вбудовувати у свої проєкти за умови збереження повідомлення про авторство.
+Можна безкоштовно використовувати й поширювати лише без змін та із зазначенням авторства (© Selena's Tavern). Продавати, змінювати й публікувати переробки не можна. Автор може надати окремий дозвіл.
 
 > ✦ Зроблено з любов'ю для **Selena's Tavern** ✦
 
@@ -577,9 +577,9 @@ Buggmallen har fält för version, tema och reproduktionssteg — då går det s
 
 ### 📜 Licens
 
-**MIT** © 2026 Selena's Tavern (satsvi97) — se [LICENSE](LICENSE).
+**CC BY-NC-ND 4.0** © 2026 Selena's Tavern (satsvi97) — se [LICENSE](LICENSE).
 
-Fritt att använda, ändra, distribuera och bädda in i egna projekt, förutsatt att upphovsrättsmeddelandet behålls.
+Fritt att använda och dela endast oförändrat med angiven upphovsperson (© Selena's Tavern). Att sälja, ändra eller publicera bearbetningar är inte tillåtet. Upphovspersonen kan ge särskilt tillstånd.
 
 > ✦ Skapad med kärlek för **Selena's Tavern** ✦
 
@@ -768,8 +768,8 @@ The bug template asks for version, theme and reproduction steps — that makes f
 
 ### 📜 License
 
-**MIT** © 2026 Selena's Tavern (satsvi97) — see [LICENSE](LICENSE).
+**CC BY-NC-ND 4.0** © 2026 Selena's Tavern (satsvi97) — see [LICENSE](LICENSE).
 
-Free to use, modify, redistribute and embed in your own projects, provided the copyright notice is preserved.
+Free to use and share only unmodified with attribution (© Selena's Tavern). Selling, modifying or publishing derivatives is not allowed. The author may grant individual permission.
 
 > ✦ Made with love for **Selena's Tavern** ✦
