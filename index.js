@@ -146,7 +146,7 @@ let weatherRendererPromise = null;
 let weatherRendererFailed = false;
 
 // Версия расширения (дублирует manifest.json для отображения в UI)
-const PANEL_VERSION = '0.16.0';
+const PANEL_VERSION = '0.16.1';
 
 // Встроенная разметка панели. Не зависит от внешнего panel.html и его кэша.
 const PANEL_HTML = `<div class="scene-panel-slider" id="scene_panel_slider">
@@ -961,9 +961,10 @@ function sceneClockInfo(state) {
     const textPhase = spClockTextPhase(txt);
     let approximate = false;
     let source = 'session';
-    let phaseId = spClockPhaseForHour(hour);
-    if (!state.clockSet && textPhase) {
-        const p = SP_CLOCK_PHASES.find((x) => x.id === textPhase);
+    const approxPhase = !state.clockSet && textPhase ? textPhase : null;
+    let phaseId = spClockPhaseForHour(hour + minute / 60);
+    if (approxPhase) {
+        const p = SP_CLOCK_PHASES.find((x) => x.id === approxPhase);
         if (p) {
             hour = p.hour;
             minute = p.minute;
@@ -1017,7 +1018,13 @@ function renderSceneClock(state) {
 // Сдвиг часов сессии (с переносом через сутки, не ниже day 1 / 00:00)
 function shiftSessionHour(delta) {
     const state = getState();
-    let total = state.sessionDay * 1440 + state.sessionHour * 60 + state.sessionMinute + delta * 60;
+    const info = sceneClockInfo(state);
+    // Если точное время ещё не задано, а есть только текстовое описание
+    // («вечер» → ≈18:15), отсчитываем час от примерного времени фазы, а не от 00:00.
+    const fromText = !state.clockSet && info.source === 'text';
+    const baseHour = fromText ? info.hour : Number(state.sessionHour) || 0;
+    const baseMinute = fromText ? info.minute : Number(state.sessionMinute) || 0;
+    let total = state.sessionDay * 1440 + baseHour * 60 + baseMinute + delta * 60;
     const minTotal = 1440; // day 1, 00:00
     if (total < minTotal) total = minTotal;
     state.sessionDay = Math.floor(total / 1440);
@@ -1946,7 +1953,7 @@ function initPanelSlider() {
 
     el.addEventListener('pointerdown', (e) => {
         if (typeof e.button === 'number' && e.button !== 0) return;
-        if (e.target.closest('input, textarea, select, button, .menu_button, .scene-cal-day, .scene-cal-btn, .scene-panel-dot')) return;
+        if (e.target.closest('input, textarea, select, button, a, label, [role="button"], .menu_button, .scene-cal-day, .scene-cal-btn, .scene-panel-dot, .scene-panel-chip, .scene-panel-lock')) return;
         startX = e.clientX;
         startY = e.clientY;
         dx = 0;

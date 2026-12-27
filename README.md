@@ -6,7 +6,7 @@
 
 📖 [Документация / Documentation](docs/DOCUMENTATION.md) · 🧪 [План тестирования / Test plan](docs/TESTPLAN.md)
 
-![version](https://img.shields.io/badge/version-0.16.0-b8b8ff?style=flat-square)
+![version](https://img.shields.io/badge/version-0.16.1-b8b8ff?style=flat-square)
 ![license](https://img.shields.io/badge/license-CC%20BY--NC--ND%204.0-a99bf5?style=flat-square)
 ![platform](https://img.shields.io/badge/SillyTavern-extension-7c6ee0?style=flat-square)
 
