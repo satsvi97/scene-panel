@@ -146,7 +146,7 @@ let weatherRendererPromise = null;
 let weatherRendererFailed = false;
 
 // Версия расширения (дублирует manifest.json для отображения в UI)
-const PANEL_VERSION = '0.15.0';
+const PANEL_VERSION = '0.16.0';
 
 // Встроенная разметка панели. Не зависит от внешнего panel.html и его кэша.
 const PANEL_HTML = `<div class="scene-panel-slider" id="scene_panel_slider">
@@ -179,6 +179,90 @@ const PANEL_HTML = `<div class="scene-panel-slider" id="scene_panel_slider">
             <span data-sp-i18n="daysInMonth">Дней в месяце</span>
             <input type="number" id="scene_panel_month_len" min="5" max="60" step="1" value="30">
         </label>
+    </div>
+
+    <div class="scene-panel-field scene-clock-field">
+        <div class="scene-clock" id="scene_panel_clock" data-sp-phase="night" data-sp-style="mechanical" role="group" aria-label="Время в игре">
+            <div class="scene-clock-face">
+                <svg class="scene-clock-svg" viewBox="0 0 100 100" aria-hidden="true">
+                    <defs>
+                        <radialGradient id="scene_clock_sky" cx="46%" cy="38%" r="68%">
+                            <stop offset="0%" stop-color="#3d3d80"/>
+                            <stop offset="46%" stop-color="#1f1e4b"/>
+                            <stop offset="100%" stop-color="#09091e"/>
+                        </radialGradient>
+                        <linearGradient id="scene_clock_gold" x1="0" y1="0" x2="1" y2="1">
+                            <stop offset="0%" stop-color="#fff2c8"/>
+                            <stop offset="48%" stop-color="#e3bd78"/>
+                            <stop offset="100%" stop-color="#9a7234"/>
+                        </linearGradient>
+                        <linearGradient id="scene_clock_silver" x1="0" y1="0" x2="1" y2="1">
+                            <stop offset="0%" stop-color="#ffffff"/>
+                            <stop offset="55%" stop-color="#dcd5ff"/>
+                            <stop offset="100%" stop-color="#9b90d6"/>
+                        </linearGradient>
+                        <mask id="scene_clock_moon_mask" maskUnits="userSpaceOnUse" x="0" y="0" width="100" height="100">
+                            <rect width="100" height="100" fill="#000"/>
+                            <circle cx="50" cy="39" r="7.2" fill="#fff"/>
+                            <circle cx="53.2" cy="36.5" r="6.35" fill="#000"/>
+                        </mask>
+                    </defs>
+                    <g class="scene-clock-skin skin-analog">
+                        <circle cx="50" cy="50" r="46" class="scene-clock-rim"/>
+                        <circle cx="50" cy="50" r="39.5" class="scene-clock-dial"/>
+                        ${Array.from({ length: 12 }, (_, i) => `<line x1="50" y1="10" x2="50" y2="${i % 3 === 0 ? 15.5 : 12.8}" class="scene-clock-tick${i % 3 === 0 ? ' is-major' : ''}" transform="rotate(${i * 30} 50 50)"/>`).join('')}
+                    </g>
+                    <g class="scene-clock-skin skin-mechanical">
+                        <circle cx="50" cy="50" r="46.5" class="mech-rim"/>
+                        <circle cx="50" cy="50" r="43.2" class="mech-bezel"/>
+                        <circle cx="50" cy="50" r="39.5" class="mech-dial"/>
+                        <circle cx="50" cy="50" r="37.2" class="mech-track"/>
+                        ${Array.from({ length: 60 }, (_, i) => `<line x1="50" y1="10.8" x2="50" y2="${i % 5 === 0 ? 15.3 : 12.6}" class="mech-tick${i % 5 === 0 ? ' is-major' : ''}" transform="rotate(${i * 6} 50 50)"/>`).join('')}
+                        ${[[23, 44, 0.55], [31, 34, 0.7], [42, 28, 0.5], [58, 27, 0.65], [69, 34, 0.5], [77, 45, 0.6], [80, 57, 0.45], [73, 68, 0.65], [64, 75, 0.5], [52, 82, 0.4], [39, 77, 0.6], [30, 68, 0.45], [20, 57, 0.6], [27, 50, 0.4], [46, 66, 0.5], [59, 64, 0.45]].map(([x, y, o], i) => `<circle cx="${x}" cy="${y}" r="${i % 4 === 0 ? 0.9 : 0.6}" class="mech-star" style="opacity:${o};animation-delay:-${(i * 0.37).toFixed(2)}s"/>`).join('')}
+                        <path class="mech-sparkle" d="M33 55 l1 2.4 2.4 1 -2.4 1 -1 2.4 -1-2.4 -2.4-1 2.4-1z"/>
+                        <path class="mech-sparkle" d="M65 58 l0.7 1.7 1.7 0.7 -1.7 0.7 -0.7 1.7 -0.7-1.7 -1.7-0.7 1.7-0.7z"/>
+                        <circle cx="50" cy="39" r="7.2" class="mech-moon" mask="url(#scene_clock_moon_mask)"/>
+                        ${['XII', 'I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X', 'XI'].map((label, i) => { const a = i * 30 * Math.PI / 180; const x = 50 + 30.6 * Math.sin(a); const y = 50 - 30.6 * Math.cos(a); return `<text x="${x.toFixed(2)}" y="${(y + 0.15).toFixed(2)}" class="mech-num${[0, 3, 6, 9].includes(i) ? ' is-major' : ''}" text-anchor="middle" dominant-baseline="central">${label}</text>`; }).join('')}
+                    </g>
+                    <g class="scene-clock-hands hands-analog">
+                        <line id="scene_panel_clock_hour_hand" class="scene-clock-hand scene-clock-hour scene-clock-hour-hand" x1="50" y1="53.5" x2="50" y2="28"/>
+                        <line id="scene_panel_clock_minute_hand" class="scene-clock-hand scene-clock-minute scene-clock-minute-hand" x1="50" y1="54.5" x2="50" y2="18.5"/>
+                        <circle cx="50" cy="50" r="2.8" class="scene-clock-pin"/>
+                    </g>
+                    <g class="scene-clock-hands hands-mechanical">
+                        <g class="scene-clock-hour-hand mech-hand mech-hour">
+                            <path d="M50 55.2 L46.8 49.6 L48.4 33.8 L50 28.6 L51.6 33.8 L53.2 49.6 Z" fill="url(#scene_clock_gold)"/>
+                            <circle cx="50" cy="34.5" r="1.35" fill="#fff6dc" opacity="0.8"/>
+                        </g>
+                        <g class="scene-clock-minute-hand mech-hand mech-minute">
+                            <path d="M50 56 L48.6 50.8 L49.2 23.4 L50 16.4 L50.8 23.4 L51.4 50.8 Z" fill="url(#scene_clock_silver)"/>
+                            <circle cx="50" cy="23.8" r="1.05" fill="#ffffff"/>
+                        </g>
+                        <circle cx="50" cy="50" r="3.2" class="mech-pin"/>
+                        <circle cx="50" cy="50" r="1.05" fill="#fff8e7"/>
+                    </g>
+                </svg>
+            </div>
+            <div class="scene-clock-info">
+                <div class="scene-clock-top">
+                    <span class="scene-clock-kicker" data-sp-i18n="clockTitle">🕰 Время в игре</span>
+                    <span class="scene-clock-phase" id="scene_panel_clock_phase">🌙 Ночь</span>
+                </div>
+                <div class="scene-clock-main"><b id="scene_panel_clock_time">00:00</b><span class="scene-clock-day" id="scene_panel_clock_day">день 1</span></div>
+                <div class="scene-clock-sub" id="scene_panel_clock_sub">Часы сессии</div>
+                <div class="scene-clock-elapsed"><span data-sp-i18n="session">⏱ Сессия:</span> <span id="scene_panel_elapsed_display">день 1, 00:00</span></div>
+            </div>
+        </div>
+        <div class="scene-clock-modes" role="group" aria-label="Вид часов">
+            <button type="button" class="scene-clock-mode" data-clock-style="analog" data-sp-i18n="clockAnalog">Аналоговые</button>
+            <button type="button" class="scene-clock-mode" data-clock-style="mechanical" data-sp-i18n="clockMechanical">Механические</button>
+        </div>
+        <div class="scene-panel-actions">
+            <div class="menu_button" id="scene_panel_session_minus_hour" data-sp-i18n="minusHour" data-sp-title="minusHour">− час</div>
+            <div class="menu_button" id="scene_panel_session_plus_hour" data-sp-i18n="plusHour" data-sp-title="plusHour">+ час</div>
+            <div class="menu_button" id="scene_panel_session_minus_day" data-sp-i18n="minusDay" data-sp-title="minusDay">− день</div>
+            <div class="menu_button" id="scene_panel_session_plus_day" data-sp-i18n="plusDay" data-sp-title="plusDay">+ день</div>
+        </div>
     </div>
 
     <div class="scene-panel-stats scene-panel-stats-inline" id="scene_panel_stats_inline">
@@ -224,36 +308,6 @@ const PANEL_HTML = `<div class="scene-panel-slider" id="scene_panel_slider">
         <span data-sp-i18n="mood">🌫 Тон</span>
         <input type="text" data-scene-field="mood" data-sp-ph="moodPh" placeholder="хрупкое перемирие">
     </label>
-
-    <div class="scene-panel-field scene-clock-field">
-        <div class="scene-clock" id="scene_panel_clock" data-sp-phase="night" role="group" aria-label="Время в игре">
-            <div class="scene-clock-face">
-                <svg class="scene-clock-svg" viewBox="0 0 100 100" aria-hidden="true">
-                    <circle cx="50" cy="50" r="46" class="scene-clock-rim"/>
-                    <circle cx="50" cy="50" r="39.5" class="scene-clock-dial"/>
-                    ${Array.from({ length: 12 }, (_, i) => `<line x1="50" y1="10" x2="50" y2="${i % 3 === 0 ? 15.5 : 12.8}" class="scene-clock-tick${i % 3 === 0 ? ' is-major' : ''}" transform="rotate(${i * 30} 50 50)"/>`).join('')}
-                    <line id="scene_panel_clock_hour_hand" class="scene-clock-hand scene-clock-hour" x1="50" y1="53.5" x2="50" y2="28"/>
-                    <line id="scene_panel_clock_minute_hand" class="scene-clock-hand scene-clock-minute" x1="50" y1="54.5" x2="50" y2="18.5"/>
-                    <circle cx="50" cy="50" r="2.8" class="scene-clock-pin"/>
-                </svg>
-            </div>
-            <div class="scene-clock-info">
-                <div class="scene-clock-top">
-                    <span class="scene-clock-kicker" data-sp-i18n="clockTitle">🕰 Время в игре</span>
-                    <span class="scene-clock-phase" id="scene_panel_clock_phase">🌙 Ночь</span>
-                </div>
-                <div class="scene-clock-main"><b id="scene_panel_clock_time">00:00</b><span class="scene-clock-day" id="scene_panel_clock_day">день 1</span></div>
-                <div class="scene-clock-sub" id="scene_panel_clock_sub">Часы сессии</div>
-                <div class="scene-clock-elapsed"><span data-sp-i18n="session">⏱ Сессия:</span> <span id="scene_panel_elapsed_display">день 1, 00:00</span></div>
-            </div>
-        </div>
-        <div class="scene-panel-actions">
-            <div class="menu_button" id="scene_panel_session_minus_hour" data-sp-i18n="minusHour" data-sp-title="minusHour">− час</div>
-            <div class="menu_button" id="scene_panel_session_plus_hour" data-sp-i18n="plusHour" data-sp-title="plusHour">+ час</div>
-            <div class="menu_button" id="scene_panel_session_minus_day" data-sp-i18n="minusDay" data-sp-title="minusDay">− день</div>
-            <div class="menu_button" id="scene_panel_session_plus_day" data-sp-i18n="plusDay" data-sp-title="plusDay">+ день</div>
-        </div>
-    </div>
 
     <label class="scene-panel-field">
         <span data-sp-i18n="custom">🏷 Доп. поля (ключ=значение, каждое с новой строки)</span>
@@ -423,6 +477,9 @@ const I18N = {
         clockBySession: 'Часы сессии',
         clockByText: 'По сцене',
         clockNotSet: 'время не задано — нажми «+ час» или выбери время суток',
+        clockAnalog: 'Аналоговые',
+        clockMechanical: 'Механические',
+        clockStyleAria: 'Вид часов',
     },
     en: {
         tagHint: 'The AI updates the scene with a tag at the end of a message: <code>[[scene: day=+1; place=Night Palace; time=morning; present=Rhysand; open=talk with Feyre]]</code> — the tag is stripped from the text.',
@@ -494,6 +551,9 @@ const I18N = {
         clockBySession: 'Session clock',
         clockByText: 'From the scene',
         clockNotSet: 'time not set — press “+ hour” or pick a time of day',
+        clockAnalog: 'Analog',
+        clockMechanical: 'Mechanical',
+        clockStyleAria: 'Clock style',
     },
     uk: {
         tagHint: 'ШІ оновлює стан тегом наприкінці повідомлення: <code>[[scene: день=+1; місце=Палац Ночі; час=ранок; поруч=Ризанд; висить=розмова з Фейрою]]</code> — тег вирізається з тексту.',
@@ -565,6 +625,9 @@ const I18N = {
         clockBySession: 'Годинник сесії',
         clockByText: 'За сценою',
         clockNotSet: 'час не задано — натисни «+ год» або обери час доби',
+        clockAnalog: 'Аналогові',
+        clockMechanical: 'Механічні',
+        clockStyleAria: 'Вигляд годинника',
     },
     sv: {
         tagHint: 'AI:n uppdaterar scenen med en tagg i slutet av ett meddelande: <code>[[scene: dag=+1; plats=Nattpalatset; tid=morgon; närvarande=Rhysand; trådar=samtal med Feyre]]</code> — taggen klipps bort från texten.',
@@ -636,6 +699,9 @@ const I18N = {
         clockBySession: 'Sessionsklocka',
         clockByText: 'Från scenen',
         clockNotSet: 'tid ej satt — tryck ”+ timme” eller välj tid på dagen',
+        clockAnalog: 'Analoga',
+        clockMechanical: 'Mekaniska',
+        clockStyleAria: 'Klockstil',
     },
 };
 
@@ -753,7 +819,7 @@ function emptyState() {
 
 function getSettings() {
     if (!extension_settings[MODULE] || typeof extension_settings[MODULE] !== 'object') {
-        extension_settings[MODULE] = { enabled: true, inject: true, role: 'system', floating: true, floatPos: null, floatPosMobile: null, weatherIntegration: true, auraIntegration: true, theme: 'auto', lang: 'ru', debug: false, allowDayRollback: false, mobile: true, floatPeek: true, fabPos: null };
+        extension_settings[MODULE] = { enabled: true, inject: true, role: 'system', floating: true, floatPos: null, floatPosMobile: null, weatherIntegration: true, auraIntegration: true, theme: 'auto', lang: 'ru', debug: false, allowDayRollback: false, mobile: true, floatPeek: true, fabPos: null, clockStyle: 'mechanical' };
     }
     const s = extension_settings[MODULE];
     if (typeof s.enabled !== 'boolean') s.enabled = true;
@@ -768,6 +834,7 @@ function getSettings() {
     if (typeof s.allowDayRollback !== 'boolean') s.allowDayRollback = false;
     if (typeof s.mobile !== 'boolean') s.mobile = true;
     if (typeof s.floatPeek !== 'boolean') s.floatPeek = true;
+    if (s.clockStyle !== 'analog' && s.clockStyle !== 'mechanical') s.clockStyle = 'mechanical';
     if (s.fabPos && (typeof s.fabPos.x !== 'number' || typeof s.fabPos.y !== 'number')) s.fabPos = null;
     if (s.floatPosMobile && (typeof s.floatPosMobile.x !== 'number' || typeof s.floatPosMobile.y !== 'number')) s.floatPosMobile = null;
     if (s.floatPos && (typeof s.floatPos.x !== 'number' || typeof s.floatPos.y !== 'number')) s.floatPos = null;
@@ -928,17 +995,23 @@ function renderSceneClock(state) {
     const $clock = $('#scene_panel_clock');
     if ($clock.length === 0) return;
     const info = sceneClockInfo(state);
+    const style = getSettings().clockStyle === 'analog' ? 'analog' : 'mechanical';
     $clock.attr('data-sp-phase', info.phaseId);
+    $clock.attr('data-sp-style', style);
     $clock.attr('aria-label', t('clockTitle') + ': ' + info.timeText + ', ' + info.dayText + ', ' + info.phaseLabel);
     const $time = $('#scene_panel_clock_time');
     $time.text((info.approximate ? '≈' : '') + info.timeText).toggleClass('is-approx', info.approximate);
     $('#scene_panel_clock_day').text(info.dayText);
     $('#scene_panel_clock_phase').text(info.phaseIcon + ' ' + info.phaseLabel);
     $('#scene_panel_clock_sub').text(info.sub);
+    $clock.closest('.scene-clock-field').find('.scene-clock-mode').each(function () {
+        const on = $(this).attr('data-clock-style') === style;
+        $(this).toggleClass('is-active', on).attr('aria-pressed', on ? 'true' : 'false');
+    });
     const minAngle = info.minute * 6;
     const hourAngle = (info.hour % 12) * 30 + info.minute * 0.5;
-    $('#scene_panel_clock_minute_hand').attr('transform', 'rotate(' + minAngle + ' 50 50)');
-    $('#scene_panel_clock_hour_hand').attr('transform', 'rotate(' + hourAngle + ' 50 50)');
+    $clock.find('.scene-clock-minute-hand').attr('transform', 'rotate(' + minAngle + ' 50 50)');
+    $clock.find('.scene-clock-hour-hand').attr('transform', 'rotate(' + hourAngle + ' 50 50)');
 }
 
 // Сдвиг часов сессии (с переносом через сутки, не ниже day 1 / 00:00)
@@ -2748,6 +2821,17 @@ function bindEvents() {
     });
 
     // Кнопки счётчика времени сессии
+    $panel.on('click', '.scene-clock-mode', function () {
+        const style = String($(this).attr('data-clock-style') || '');
+        if (style !== 'analog' && style !== 'mechanical') return;
+        getSettings().clockStyle = style;
+        try {
+            saveSettings();
+        } catch (err) {
+            /* ignore */
+        }
+        renderSceneClock(getState());
+    });
     $panel.on('click', '#scene_panel_session_minus_hour', () => shiftSessionHour(-1));
     $panel.on('click', '#scene_panel_session_plus_hour', () => shiftSessionHour(1));
     $panel.on('click', '#scene_panel_session_minus_day', () => shiftSessionDay(-1));

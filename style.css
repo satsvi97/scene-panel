@@ -1829,3 +1829,192 @@ body.sp-mobile .scene-panel-float .scene-panel-float-empty {
         font-size: 9.5px;
     }
 }
+
+/* ---- переключатель вида часов и механический звёздно-лунный циферблат ---- */
+
+.scene-clock-skin,
+.scene-clock-hands {
+    display: none;
+}
+
+.scene-clock[data-sp-style='analog'] .skin-analog,
+.scene-clock[data-sp-style='analog'] .hands-analog,
+.scene-clock[data-sp-style='mechanical'] .skin-mechanical,
+.scene-clock[data-sp-style='mechanical'] .hands-mechanical {
+    display: inline;
+}
+
+.scene-clock[data-sp-style='mechanical'] {
+    border-color: rgba(216, 178, 106, 0.48);
+    box-shadow: inset 0 1px 0 rgba(255, 240, 200, 0.08), 0 0 24px rgba(105, 94, 200, 0.14);
+}
+
+.scene-clock[data-sp-style='mechanical'] .scene-clock-phase {
+    border-color: rgba(232, 195, 150, 0.55);
+    background: rgba(232, 195, 150, 0.14);
+    color: #ffe9bd;
+}
+
+.scene-clock[data-sp-style='mechanical'] .scene-clock-main > b {
+    color: #fff3dd;
+    text-shadow: 0 0 14px rgba(232, 195, 150, 0.22);
+}
+
+.scene-clock[data-sp-style='mechanical'] .scene-clock-svg {
+    filter: drop-shadow(0 0 10px rgba(190, 170, 255, 0.2)) drop-shadow(0 2px 5px rgba(0, 0, 0, 0.45));
+}
+
+.mech-rim {
+    fill: #0c0a1e;
+    stroke: #d8b26a;
+    stroke-width: 2.2;
+}
+
+.mech-bezel {
+    fill: none;
+    stroke: #8a6c3f;
+    stroke-width: 0.9;
+    opacity: 0.85;
+}
+
+.mech-dial {
+    fill: url(#scene_clock_sky);
+    stroke: rgba(200, 174, 124, 0.35);
+    stroke-width: 0.7;
+}
+
+.mech-track {
+    fill: none;
+    stroke: rgba(232, 195, 150, 0.26);
+    stroke-width: 0.6;
+    stroke-dasharray: 0.8 2.2;
+}
+
+.mech-tick {
+    stroke: rgba(232, 195, 150, 0.42);
+    stroke-width: 0.55;
+    stroke-linecap: round;
+}
+
+.mech-tick.is-major {
+    stroke: #f4d694;
+    stroke-width: 1.25;
+    opacity: 0.95;
+}
+
+.mech-num {
+    fill: #f0d8a6;
+    font-family: Georgia, 'Times New Roman', serif;
+    font-size: 5.1px;
+    font-weight: 600;
+    letter-spacing: 0.02em;
+    opacity: 0.9;
+    user-select: none;
+}
+
+.mech-num.is-major {
+    fill: #fff0c2;
+    font-size: 6.4px;
+}
+
+.mech-moon {
+    fill: #ffe6a8;
+    filter: drop-shadow(0 0 2.5px rgba(255, 230, 168, 0.75));
+}
+
+.mech-star {
+    fill: #fff5d6;
+}
+
+.mech-sparkle {
+    fill: #ffe6a8;
+    opacity: 0.85;
+}
+
+.mech-hand {
+    filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.55));
+}
+
+.mech-pin {
+    fill: url(#scene_clock_gold);
+    stroke: #fff1c9;
+    stroke-width: 0.5;
+}
+
+@keyframes sceneClockTwinkle {
+    from {
+        opacity: 0.22;
+    }
+    to {
+        opacity: 0.95;
+    }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+    .scene-clock[data-sp-style='mechanical'] .mech-star {
+        animation: sceneClockTwinkle 3.8s ease-in-out infinite alternate;
+    }
+}
+
+.scene-clock-modes {
+    display: flex;
+    gap: 4px;
+    margin-top: -2px;
+}
+
+.scene-clock-mode {
+    flex: 1 1 0;
+    padding: 4px 8px;
+    border-radius: 8px;
+    border: 1px solid rgba(150, 140, 210, 0.35);
+    background: rgba(184, 184, 255, 0.04);
+    color: rgba(230, 230, 250, 0.72);
+    font-family: inherit;
+    font-size: 10px;
+    line-height: 1.35;
+    cursor: pointer;
+    transition: border-color 0.18s ease, background 0.18s ease, color 0.18s ease;
+}
+
+.scene-clock-mode:hover {
+    border-color: #e8c396;
+    color: #fff3dd;
+}
+
+.scene-clock-mode.is-active {
+    border-color: rgba(232, 195, 150, 0.55);
+    background: rgba(232, 195, 150, 0.14);
+    color: #ffe9bd;
+}
+
+.scene-panel-modal[data-sp-theme='light'] .scene-clock-mode {
+    border-color: rgba(126, 108, 186, 0.3);
+    background: rgba(126, 108, 186, 0.06);
+    color: #5c4d8f;
+}
+
+.scene-panel-modal[data-sp-theme='light'] .scene-clock-mode:hover {
+    border-color: #a8884a;
+    color: #4b356f;
+}
+
+.scene-panel-modal[data-sp-theme='light'] .scene-clock-mode.is-active {
+    border-color: #a8884a;
+    background: rgba(232, 195, 150, 0.28);
+    color: #4b356f;
+}
+
+.scene-panel-modal[data-sp-theme='light'] .scene-clock[data-sp-style='mechanical'] {
+    border-color: rgba(168, 136, 74, 0.45);
+}
+
+.scene-panel-modal[data-sp-theme='light'] .scene-clock[data-sp-style='mechanical'] .scene-clock-main > b {
+    color: #33295a;
+    text-shadow: none;
+}
+
+.scene-panel-modal[data-sp-theme='light'] .scene-clock[data-sp-style='mechanical'] .scene-clock-phase {
+    border-color: rgba(168, 136, 74, 0.55);
+    background: rgba(232, 195, 150, 0.22);
+    color: #6f4f1f;
+}

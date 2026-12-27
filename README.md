@@ -6,7 +6,7 @@
 
 📖 [Документация / Documentation](docs/DOCUMENTATION.md) · 🧪 [План тестирования / Test plan](docs/TESTPLAN.md)
 
-![version](https://img.shields.io/badge/version-0.15.0-b8b8ff?style=flat-square)
+![version](https://img.shields.io/badge/version-0.16.0-b8b8ff?style=flat-square)
 ![license](https://img.shields.io/badge/license-CC%20BY--NC--ND%204.0-a99bf5?style=flat-square)
 ![platform](https://img.shields.io/badge/SillyTavern-extension-7c6ee0?style=flat-square)
 
@@ -33,7 +33,7 @@
 | 🌫 | **Тон сцены** | Эмоциональная рамка: «хрупкое перемирие», «холодная ярость». |
 | 🏷 | **Доп. поля** | Любые `ключ=значение` — тоже попадают в промпт. |
 | ⏱ | **Счётчик сессии** | День + `ЧЧ:ММ`, кнопки `− час / + час / − день / + день`. |
-| 🕰 | **Часы времени в игре** | Аналоговый циферблат со стрелками, фаза (`рассвет/день/закат/сумерки/ночь`), цифровое время и день. Точное время сессии или `≈` по тексту времени суток; стрелки и свет Magic Aura согласованы. |
+| 🕰 | **Часы времени в игре** | Под календарём: звёздно-лунный механический циферблат (небо, полумесяц, звёзды, римские цифры) или аналоговый минимализм — переключатель «Аналоговые / Механические». Фаза (`рассвет/день/закат/сумерки/ночь`), цифровое время и день; точное время сессии или `≈` по тексту; стрелки и свет Magic Aura согласованы. |
 | 🧠 | **Инжект в промпт** | Сцена автоматически вставляется в контекст (роль на выбор). |
 | 🩺 | **Диагностика** | Восстановление сцены из последних сообщений или из снимка. |
 | 📊 | **Статистика** | Отдельная страница: обновления, частые персонажи, места, время, погода. |
@@ -225,7 +225,7 @@ SillyTavern/public/scripts/extensions/third-party/scene-panel
 | 🌫 | **Тон сцени** | Емоційна рамка: «крихке перемир'я», «холодна лють». |
 | 🏷 | **Дод. поля** | Будь-які `ключ=значення` — теж потрапляють у промпт. |
 | ⏱ | **Лічильник сесії** | День + `ГГ:ХХ`, кнопки `− година / + година / − день / + день`. |
-| 🕰 | **Годинник часу у грі** | Аналоговий циферблат зі стрілками, фаза (`світанок/день/захід/сутінки/ніч`), цифровий час і день. Точний час сесії або `≈` за текстом часу доби; стрілки й світло Magic Aura узгоджені. |
+| 🕰 | **Годинник часу у грі** | Під календарем: зоряно-місячний механічний циферблат (небо, півмісяць, зорі, римські цифри) або аналоговий мінімалізм — перемикач «Аналогові / Механічні». Фаза (`світанок/день/захід/сутінки/ніч`), цифровий час і день; точний час сесії або `≈` за текстом; стрілки й світло Magic Aura узгоджені. |
 | 🧠 | **Інжект у промпт** | Стан сцени автоматично вставляється в контекст (роль на вибір). |
 | 🩺 | **Діагностика** | Відновлення сцени з останніх повідомлень або зі знімка. |
 | 📊 | **Статистика** | Окрема сторінка: оновлення, часті персонажі, місця, час, погода. |
@@ -417,7 +417,7 @@ Huvudmagin: AI:n kan **själv** uppdatera scenen med en servicetagg i slutet av 
 | 🌫 | **Scenens ton** | Känslomässig ram: "skör vapenvila", "kall vrede". |
 | 🏷 | **Egna fält** | Alla `nyckel=värde` — injiceras också i prompten. |
 | ⏱ | **Sessionsklocka** | Dag + `HH:MM`, knappar `− timme / + timme / − dag / + dag`. |
-| 🕰 | **Klocka för tid i spelet** | Analog urtavla med visare, fas (`gryning/dag/solnedgång/skymning/natt`), digital tid och dag. Exakt sessionstid eller `≈` från tid-på-dagen-texten; visare och Magic Aura-ljus stämmer överens. |
+| 🕰 | **Klocka för tid i spelet** | Under kalendern: mekanisk urtavla med stjärnhimmel, månskära, stjärnor och romerska siffror eller analog minimalism — växlaren ”Analoga / Mekaniska”. Fas (`gryning/dag/solnedgång/skymning/natt`), digital tid och dag; exakt sessionstid eller `≈` från tid-på-dagen-texten; visare och Magic Aura-ljus stämmer överens. |
 | 🧠 | **Promptinjektion** | Scenens tillstånd läggs i kontexten (roll valbar). |
 | 🩺 | **Diagnostik** | Återställer scenen från senaste meddelanden eller från en ögonblicksbild. |
 | 📊 | **Statistik** | Egen sida: uppdateringar, vanligaste karaktärer, platser, tider, väder. |
@@ -609,7 +609,7 @@ The main magic: the AI can **update the scene itself** with a service tag at the
 | 🌫 | **Scene mood** | Emotional frame: "fragile truce", "cold fury". |
 | 🏷 | **Custom fields** | Any `key=value` — also injected into the prompt. |
 | ⏱ | **Session timer** | Day + `HH:MM`, buttons `− hour / + hour / − day / + day`. |
-| 🕰 | **In-game clock** | Analog dial with hands, phase (`dawn/day/sunset/dusk/night`), digital time and day. Exact session time or `≈` from the time-of-day text; hands and Magic Aura lighting agree. |
+| 🕰 | **In-game clock** | Under the calendar: starry-moon mechanical dial (night sky, crescent moon, stars, Roman numerals) or analog minimalism — toggle “Analog / Mechanical”. Phase (`dawn/day/sunset/dusk/night`), digital time and day; exact session time or `≈` from the time-of-day text; hands and Magic Aura lighting agree. |
 | 🧠 | **Prompt injection** | Scene state is inserted into the context (role selectable). |
 | 🩺 | **Diagnostics** | Restores the scene from recent messages or from a snapshot. |
 | 📊 | **Statistics** | Separate page: updates, frequent characters, places, times, weather. |
