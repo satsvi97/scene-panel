@@ -1,4 +1,4 @@
-﻿import {
+import {
     chat_metadata,
     setExtensionPrompt,
     extension_prompt_types,
@@ -146,7 +146,7 @@ let weatherRendererPromise = null;
 let weatherRendererFailed = false;
 
 // Версия расширения (дублирует manifest.json для отображения в UI)
-const PANEL_VERSION = '0.14.1';
+const PANEL_VERSION = '0.15.0';
 
 // Встроенная разметка панели. Не зависит от внешнего panel.html и его кэша.
 const PANEL_HTML = `<div class="scene-panel-slider" id="scene_panel_slider">
@@ -225,8 +225,28 @@ const PANEL_HTML = `<div class="scene-panel-slider" id="scene_panel_slider">
         <input type="text" data-scene-field="mood" data-sp-ph="moodPh" placeholder="хрупкое перемирие">
     </label>
 
-    <div class="scene-panel-field">
-        <span><span data-sp-i18n="session">⏱ Сессия:</span> <b id="scene_panel_elapsed_display">день 1, 00:00</b></span>
+    <div class="scene-panel-field scene-clock-field">
+        <div class="scene-clock" id="scene_panel_clock" data-sp-phase="night" role="group" aria-label="Время в игре">
+            <div class="scene-clock-face">
+                <svg class="scene-clock-svg" viewBox="0 0 100 100" aria-hidden="true">
+                    <circle cx="50" cy="50" r="46" class="scene-clock-rim"/>
+                    <circle cx="50" cy="50" r="39.5" class="scene-clock-dial"/>
+                    ${Array.from({ length: 12 }, (_, i) => `<line x1="50" y1="10" x2="50" y2="${i % 3 === 0 ? 15.5 : 12.8}" class="scene-clock-tick${i % 3 === 0 ? ' is-major' : ''}" transform="rotate(${i * 30} 50 50)"/>`).join('')}
+                    <line id="scene_panel_clock_hour_hand" class="scene-clock-hand scene-clock-hour" x1="50" y1="53.5" x2="50" y2="28"/>
+                    <line id="scene_panel_clock_minute_hand" class="scene-clock-hand scene-clock-minute" x1="50" y1="54.5" x2="50" y2="18.5"/>
+                    <circle cx="50" cy="50" r="2.8" class="scene-clock-pin"/>
+                </svg>
+            </div>
+            <div class="scene-clock-info">
+                <div class="scene-clock-top">
+                    <span class="scene-clock-kicker" data-sp-i18n="clockTitle">🕰 Время в игре</span>
+                    <span class="scene-clock-phase" id="scene_panel_clock_phase">🌙 Ночь</span>
+                </div>
+                <div class="scene-clock-main"><b id="scene_panel_clock_time">00:00</b><span class="scene-clock-day" id="scene_panel_clock_day">день 1</span></div>
+                <div class="scene-clock-sub" id="scene_panel_clock_sub">Часы сессии</div>
+                <div class="scene-clock-elapsed"><span data-sp-i18n="session">⏱ Сессия:</span> <span id="scene_panel_elapsed_display">день 1, 00:00</span></div>
+            </div>
+        </div>
         <div class="scene-panel-actions">
             <div class="menu_button" id="scene_panel_session_minus_hour" data-sp-i18n="minusHour" data-sp-title="minusHour">− час</div>
             <div class="menu_button" id="scene_panel_session_plus_hour" data-sp-i18n="plusHour" data-sp-title="plusHour">+ час</div>
@@ -394,6 +414,15 @@ const I18N = {
         enabled: 'расширение включено', openPanel: 'открыть панель сцены',
         drawerHint: 'Календарь, место, состав сцены и открытые нити. ИИ обновляет их тегом <code>[[scene: …]]</code> в конце ответа.<br>Свайп влево — статистика. Alt+Shift+S — открыть панель.',
         timePresets: ['рассвет', 'утро', 'день', 'вечер', 'закат', 'ночь'],
+        clockTitle: '🕰 Время в игре',
+        clockDawn: 'Рассвет',
+        clockDay: 'День',
+        clockSunset: 'Закат',
+        clockDusk: 'Сумерки',
+        clockNight: 'Ночь',
+        clockBySession: 'Часы сессии',
+        clockByText: 'По сцене',
+        clockNotSet: 'время не задано — нажми «+ час» или выбери время суток',
     },
     en: {
         tagHint: 'The AI updates the scene with a tag at the end of a message: <code>[[scene: day=+1; place=Night Palace; time=morning; present=Rhysand; open=talk with Feyre]]</code> — the tag is stripped from the text.',
@@ -456,6 +485,15 @@ const I18N = {
         enabled: 'extension enabled', openPanel: 'open scene panel',
         drawerHint: 'Calendar, place, scene cast and open threads. The AI updates them with a <code>[[scene: …]]</code> tag at the end of a reply.<br>Swipe left for statistics. Alt+Shift+S opens the panel.',
         timePresets: ['dawn', 'morning', 'day', 'evening', 'sunset', 'night'],
+        clockTitle: '🕰 In-game time',
+        clockDawn: 'Dawn',
+        clockDay: 'Day',
+        clockSunset: 'Sunset',
+        clockDusk: 'Dusk',
+        clockNight: 'Night',
+        clockBySession: 'Session clock',
+        clockByText: 'From the scene',
+        clockNotSet: 'time not set — press “+ hour” or pick a time of day',
     },
     uk: {
         tagHint: 'ШІ оновлює стан тегом наприкінці повідомлення: <code>[[scene: день=+1; місце=Палац Ночі; час=ранок; поруч=Ризанд; висить=розмова з Фейрою]]</code> — тег вирізається з тексту.',
@@ -518,6 +556,15 @@ const I18N = {
         enabled: 'розширення увімкнено', openPanel: 'відкрити панель сцени',
         drawerHint: 'Календар, місце, склад сцени та відкриті нитки. ШІ оновлює їх тегом <code>[[scene: …]]</code> наприкінці відповіді.<br>Свайп вліво — статистика. Alt+Shift+S — відкрити панель.',
         timePresets: ['світанок', 'ранок', 'день', 'вечір', 'захід', 'ніч'],
+        clockTitle: '🕰 Час у грі',
+        clockDawn: 'Світанок',
+        clockDay: 'День',
+        clockSunset: 'Захід',
+        clockDusk: 'Сутінки',
+        clockNight: 'Ніч',
+        clockBySession: 'Годинник сесії',
+        clockByText: 'За сценою',
+        clockNotSet: 'час не задано — натисни «+ год» або обери час доби',
     },
     sv: {
         tagHint: 'AI:n uppdaterar scenen med en tagg i slutet av ett meddelande: <code>[[scene: dag=+1; plats=Nattpalatset; tid=morgon; närvarande=Rhysand; trådar=samtal med Feyre]]</code> — taggen klipps bort från texten.',
@@ -580,6 +627,15 @@ const I18N = {
         enabled: 'tillägget aktiverat', openPanel: 'öppna scenpanelen',
         drawerHint: 'Kalender, plats, scenens sällskap och öppna trådar. AI:n uppdaterar dem med en <code>[[scene: …]]</code>-tagg i slutet av svaret.<br>Svep vänster för statistik. Alt+Shift+S öppnar panelen.',
         timePresets: ['gryning', 'morgon', 'dag', 'kväll', 'solnedgång', 'natt'],
+        clockTitle: '🕰 Tid i spelet',
+        clockDawn: 'Gryning',
+        clockDay: 'Dag',
+        clockSunset: 'Solnedgång',
+        clockDusk: 'Skymning',
+        clockNight: 'Natt',
+        clockBySession: 'Sessionsklocka',
+        clockByText: 'Från scenen',
+        clockNotSet: 'tid ej satt — tryck ”+ timme” eller välj tid på dagen',
     },
 };
 
@@ -793,6 +849,98 @@ function elapsedTimeString(state) {
     return t('day') + ' ' + state.sessionDay + ', ' + pad2(state.sessionHour) + ':' + pad2(state.sessionMinute);
 }
 
+/* ---- визуальные часы времени в игре ---- */
+
+// Те же фазы и границы, что у освещения Magic Aura 0.17.0, чтобы стрелки
+// часов, подпись фазы и свет в Aura говорили об одном и том же времени.
+const SP_CLOCK_PHASES = [
+    { id: 'dawn', labelKey: 'clockDawn', icon: '🌅', from: 4.5, to: 8, hour: 6, minute: 0 },
+    { id: 'day', labelKey: 'clockDay', icon: '☀️', from: 8, to: 17, hour: 12, minute: 30 },
+    { id: 'sunset', labelKey: 'clockSunset', icon: '🌇', from: 17, to: 19.5, hour: 18, minute: 15 },
+    { id: 'dusk', labelKey: 'clockDusk', icon: '🌆', from: 19.5, to: 22, hour: 20, minute: 30 },
+    { id: 'night', labelKey: 'clockNight', icon: '🌙', from: 22, to: 4.5, hour: 23, minute: 30 },
+];
+
+function spClockPhaseForHour(hour) {
+    const h = ((((Number(hour) || 0) % 24) + 24) % 24);
+    for (const p of SP_CLOCK_PHASES) {
+        if (p.from <= p.to ? h >= p.from && h < p.to : h >= p.from || h < p.to) return p.id;
+    }
+    return 'night';
+}
+
+function spClockTextPhase(text) {
+    const s = String(text || '').toLowerCase();
+    if (!s) return null;
+    if (/сумерк|сутінки|dusk|twilight|skymning/.test(s)) return 'dusk';
+    if (/рассвет|утр|світанок|ранок|dawn|morning|gryning|morgon/.test(s)) return 'dawn';
+    if (/закат|вечер|захід|вечір|sunset|evening|solnedgång|kväll/.test(s)) return 'sunset';
+    if (/ноч|ніч|night|natt/.test(s)) return 'night';
+    if (/день|полдень|day|noon|dag/.test(s)) return 'day';
+    return null;
+}
+
+/**
+ * Что показывают часы:
+ *  - clockSet=true — точное время сессии (sessionHour:sessionMinute);
+ *  - clockSet=false, но timeOfDay — «утро/вечер/сумерки/ночь…» — примерное
+ *    время этой фазы (как в Magic Aura: 06:00, 12:30, 18:15, 20:30, 23:30);
+ *  - иначе — время сессии (обычно 00:00) и подсказка, что время не задано.
+ */
+function sceneClockInfo(state) {
+    let hour = ((((Number(state.sessionHour) || 0) % 24) + 24) % 24);
+    let minute = ((((Number(state.sessionMinute) || 0) % 60) + 60) % 60);
+    const txt = String(state.timeOfDay || '').trim();
+    const textPhase = spClockTextPhase(txt);
+    let approximate = false;
+    let source = 'session';
+    let phaseId = spClockPhaseForHour(hour);
+    if (!state.clockSet && textPhase) {
+        const p = SP_CLOCK_PHASES.find((x) => x.id === textPhase);
+        if (p) {
+            hour = p.hour;
+            minute = p.minute;
+            phaseId = p.id;
+            approximate = true;
+            source = 'text';
+        }
+    }
+    const phase = SP_CLOCK_PHASES.find((x) => x.id === phaseId) || SP_CLOCK_PHASES[SP_CLOCK_PHASES.length - 1];
+    let sub;
+    if (source === 'text') sub = t('clockByText') + ' · ' + txt;
+    else if (state.clockSet) sub = t('clockBySession');
+    else sub = t('clockNotSet');
+    return {
+        hour,
+        minute,
+        phaseId: phase.id,
+        phaseIcon: phase.icon,
+        phaseLabel: t(phase.labelKey),
+        timeText: pad2(Math.floor(hour)) + ':' + pad2(minute),
+        dayText: t('day') + ' ' + state.sessionDay,
+        approximate,
+        source,
+        sub,
+    };
+}
+
+function renderSceneClock(state) {
+    const $clock = $('#scene_panel_clock');
+    if ($clock.length === 0) return;
+    const info = sceneClockInfo(state);
+    $clock.attr('data-sp-phase', info.phaseId);
+    $clock.attr('aria-label', t('clockTitle') + ': ' + info.timeText + ', ' + info.dayText + ', ' + info.phaseLabel);
+    const $time = $('#scene_panel_clock_time');
+    $time.text((info.approximate ? '≈' : '') + info.timeText).toggleClass('is-approx', info.approximate);
+    $('#scene_panel_clock_day').text(info.dayText);
+    $('#scene_panel_clock_phase').text(info.phaseIcon + ' ' + info.phaseLabel);
+    $('#scene_panel_clock_sub').text(info.sub);
+    const minAngle = info.minute * 6;
+    const hourAngle = (info.hour % 12) * 30 + info.minute * 0.5;
+    $('#scene_panel_clock_minute_hand').attr('transform', 'rotate(' + minAngle + ' 50 50)');
+    $('#scene_panel_clock_hour_hand').attr('transform', 'rotate(' + hourAngle + ' 50 50)');
+}
+
 // Сдвиг часов сессии (с переносом через сутки, не ниже day 1 / 00:00)
 function shiftSessionHour(delta) {
     const state = getState();
@@ -967,6 +1115,7 @@ function refresh() {
         $panel.find('#scene_panel_mobile').prop('checked', !!getSettings().mobile);
         $panel.find('#scene_panel_theme').val(getSettings().theme);
         $panel.find('#scene_panel_elapsed_display').text(elapsedTimeString(state));
+        renderSceneClock(state);
         const customText = Object.entries(state.custom || {}).map(([k, v]) => k + '=' + v).join('\n');
         const $custom = $panel.find('#scene_panel_custom');
         if (document.activeElement !== $custom[0]) $custom.val(customText);
