@@ -7,6 +7,10 @@
  * Второе расширение не создаст второй хаб: window.SelenaHub уже занят,
  * register() просто допишет себя в список. Порядок загрузки не важен.
  *
+ * 0.1.3: единственная точка входа — золотая звезда в меню расширений (палочка).
+ * Кнопки в баре ввода больше нет; если её оставила старая копия (0.1.0),
+ * она удаляется, а пункт меню добавляется даже после чужой старой копии.
+ *
  * Использование:
  *   window.SelenaHub?.register({
  *       id: 'scene-panel',
@@ -18,8 +22,6 @@
  */
 (function () {
     'use strict';
-
-    if (window.SelenaHub) return;
 
     const CATALOG_URL = 'https://raw.githubusercontent.com/satsvi97/selena-hub/main/catalog.json';
     const WAND_CONTAINER_ID = 'selena_hub_wand_container';
@@ -65,6 +67,18 @@
     #${MODAL_ID} .shub-item.is-on:hover { border-color: rgba(255,255,255,.28); background: rgba(255,255,255,.09); }
     #${MODAL_ID} .shub-item.is-off:hover, #${MODAL_ID} .shub-item.is-none:hover { opacity: .65; }
     `;
+
+    // ── Совместимость со старой копией хаба (0.1.0) ──────────────────────────
+    // 0.1.0 рисовала звезду ✦ прямо в #leftSendForm (она ела место в баре ввода)
+    // и не добавляла пункт в меню расширений, а также занимала window.SelenaHub.
+    // Если такая копия загрузилась первой — дочищаем: убираем звезду и ставим пункт.
+    if (window.SelenaHub) {
+        try {
+            removeInputBarButton();
+            ensureMenuEntry();
+        } catch (e) { /* ignore */ }
+        return;
+    }
 
     function injectStyle() {
         if (document.getElementById('selena_hub_style')) return;
@@ -265,6 +279,17 @@
     }
 
     // Пункт в меню расширений (иконка палочки), всегда последним.
+    // Звезда золотая — в цвет бабочки Dreamweaver, чтобы отличалась от системных.
+    const MENU_STAR_COLOR = '#f5c46b';
+
+    // Наследие 0.1.0: кнопка ✦ в баре ввода. Её больше нет — убираем, если осталась.
+    function removeInputBarButton() {
+        for (const id of ['selena_hub_button']) {
+            const el = document.getElementById(id);
+            if (el) el.remove();
+        }
+    }
+
     function ensureMenuEntry() {
         const menu = document.getElementById('extensionsMenu');
         if (!menu) return null;
@@ -277,8 +302,18 @@
             const item = document.createElement('div');
             item.id = 'selena_hub_menu_item';
             item.className = 'list-group-item flex-container flexGap5';
-            item.innerHTML = '<div class="fa-solid fa-star extensionsMenuExtensionButton"></div><span>Selena\'s Hub</span>';
-            item.addEventListener('click', open);
+            item.title = "Selena's Hub";
+            const icon = document.createElement('div');
+            icon.className = 'fa-solid fa-star extensionsMenuExtensionButton';
+            icon.style.color = MENU_STAR_COLOR;
+            const label = document.createElement('span');
+            label.textContent = "Selena's Hub";
+            item.append(icon, label);
+            item.addEventListener('click', () => {
+                try {
+                    (window.SelenaHub && window.SelenaHub.open ? window.SelenaHub : { open }).open();
+                } catch (e) { /* ignore */ }
+            });
             container.appendChild(item);
         }
         menu.appendChild(container);
@@ -286,13 +321,15 @@
     }
 
     function build() {
-        if (document.getElementById(MODAL_ID)) return;
         injectStyle();
-
-        // Кнопку в баре ввода убрали: вход в хаб теперь из меню расширений.
+        removeInputBarButton();
         ensureMenuEntry();
         const menuButton = document.getElementById('extensionsMenuButton');
-        if (menuButton) menuButton.addEventListener('click', ensureMenuEntry, true);
+        if (menuButton && menuButton.dataset.selenaHubBound !== '1') {
+            menuButton.dataset.selenaHubBound = '1';
+            menuButton.addEventListener('click', ensureMenuEntry, true);
+        }
+        if (document.getElementById(MODAL_ID)) return;
 
         modal = document.createElement('dialog');
         modal.id = MODAL_ID;
@@ -310,7 +347,7 @@
     }
 
     window.SelenaHub = {
-        version: '0.1.2',
+        version: '0.1.3',
         register,
         open,
         close,
