@@ -126,6 +126,7 @@ const KEY_ALIASES = {
     'висит': 'open', 'open': 'open', 'нити': 'open', 'threads': 'open', 'нитки': 'open',
     'trådar': 'open', 'tradar': 'open',
     'тон': 'mood', 'mood': 'mood', 'ton': 'mood',
+    'событие': 'event', 'event': 'event', 'подія': 'event', 'händelse': 'event', 'handelse': 'event',
 };
 
 // Значения, которые понимает Weather Background (setWeatherEffect).
@@ -146,7 +147,16 @@ let weatherRendererPromise = null;
 let weatherRendererFailed = false;
 
 // Версия расширения (дублирует manifest.json для отображения в UI)
-const PANEL_VERSION = '0.16.1';
+const PANEL_VERSION = '0.17.3';
+
+// Ключи метаданных чата для журнала дней, ленты времени и отложенной смены дня
+const DAYLOG_KEY = MODULE + '_daylog';
+const TIMELINE_KEY = MODULE + '_timeline';
+const PENDING_DAY_KEY = MODULE + '_pending_day';
+const MAX_DAYLOG = 60;
+const MAX_TIMELINE = 240;
+// За один ответ ИИ день может вырасти максимум на +1: защита от «убежавших» дней
+const MAX_AI_DAY_STEP = 1;
 
 // Встроенная разметка панели. Не зависит от внешнего panel.html и его кэша.
 const PANEL_HTML = `<div class="scene-panel-slider" id="scene_panel_slider">
@@ -169,6 +179,7 @@ const PANEL_HTML = `<div class="scene-panel-slider" id="scene_panel_slider">
             <div class="menu_button" id="scene_panel_day_plus" data-sp-i18n="dayPlus">+ день</div>
         </div>
     </div>
+    <div class="scene-panel-daylog" id="scene_panel_daylog" hidden></div>
 
     <div class="scene-panel-row">
         <label class="scene-panel-field">
@@ -263,16 +274,10 @@ const PANEL_HTML = `<div class="scene-panel-slider" id="scene_panel_slider">
             <div class="menu_button" id="scene_panel_session_minus_day" data-sp-i18n="minusDay" data-sp-title="minusDay">− день</div>
             <div class="menu_button" id="scene_panel_session_plus_day" data-sp-i18n="plusDay" data-sp-title="plusDay">+ день</div>
         </div>
+        <div class="scene-panel-day-notice" id="scene_panel_day_notice" hidden></div>
+        <div class="scene-panel-pending" id="scene_panel_pending_day" hidden></div>
     </div>
 
-    <div class="scene-panel-stats scene-panel-stats-inline" id="scene_panel_stats_inline">
-        <div class="scene-panel-stats-title" data-sp-i18n="statsTitle">📊 Статистика</div>
-        <div class="scene-panel-stats-body" id="scene_panel_stats_inline_body"></div>
-        <div class="scene-panel-actions scene-panel-actions-row">
-            <div class="menu_button" id="scene_panel_stats_inline_refresh" data-sp-i18n="statsRefresh">обновить</div>
-            <div class="menu_button" id="scene_panel_stats_inline_reset" data-sp-i18n="statsClear">очистить</div>
-        </div>
-    </div>
     </div>
 
     <div class="scene-panel-scene-right">
@@ -370,9 +375,21 @@ const PANEL_HTML = `<div class="scene-panel-slider" id="scene_panel_slider">
         <input type="checkbox" id="scene_panel_day_rollback">
         <span data-sp-i18n="dayRollback">разрешать откат дня назад</span>
     </label>
+    <label class="scene-panel-field scene-panel-inline">
+        <span data-sp-i18n="timeMode">Управление временем</span>
+        <select id="scene_panel_time_mode">
+            <option value="auto" data-sp-i18n="timeModeAuto">авто: макс. +1 день</option>
+            <option value="ask" data-sp-i18n="timeModeAsk">спрашивать перед сменой дня</option>
+            <option value="manual" data-sp-i18n="timeModeManual">только вручную</option>
+        </select>
+    </label>
+    <label class="checkbox_label scene-panel-check">
+        <input type="checkbox" id="scene_panel_top_clock">
+        <span data-sp-i18n="topClock">🕰 строка времени и даты сверху</span>
+    </label>
     <label class="checkbox_label scene-panel-check">
         <input type="checkbox" id="scene_panel_mobile">
-        <span data-sp-i18n="mobileMode">📱 мобильный режим (FAB + компактный календарь)</span>
+        <span data-sp-i18n="mobileMode">📱 мобильный режим (компактный календарь)</span>
     </label>
 
     <div class="scene-panel-credit">by ✦ Selena's Tavern ✦</div>
@@ -394,11 +411,24 @@ const PANEL_HTML = `<div class="scene-panel-slider" id="scene_panel_slider">
         <div class="scene-panel-version">v${PANEL_VERSION}</div>
       </div>
     </div>
+    <div class="scene-panel-slide scene-panel-slide-timeline">
+      <div class="scene-panel-settings">
+        <div class="scene-panel-hint" data-sp-i18n="timelineHint"></div>
+        <div class="scene-timeline-toolbar">
+          <div class="menu_button" id="scene_panel_timeline_refresh" data-sp-i18n="timelineRefresh">обновить</div>
+          <div class="menu_button" id="scene_panel_timeline_clear" data-sp-i18n="timelineClear">очистить</div>
+        </div>
+        <div id="scene_panel_timeline" class="scene-timeline"></div>
+        <div class="scene-panel-credit">by ✦ Selena's Tavern ✦</div>
+        <div class="scene-panel-version">v${PANEL_VERSION}</div>
+      </div>
+    </div>
   </div>
 
   <div class="scene-panel-pager" id="scene_panel_pager">
     <span class="scene-panel-dot is-active" data-slide="0" data-sp-title="slideScene"></span>
     <span class="scene-panel-dot" data-slide="1" data-sp-title="slideStats"></span>
+    <span class="scene-panel-dot" data-slide="2" data-sp-title="slideTimeline"></span>
   </div>
 </div>`;
 
@@ -459,7 +489,9 @@ const I18N = {
         testApplied: '✅ Пример тега применён — панель работает.',
         copyOk: '✅ Скопирована только инструкция (без строки состояния) — вставьте в Author\'s Note.',
         dayRollback: 'разрешать откат дня назад',
-        mobileMode: '📱 мобильный режим (FAB + компактный календарь)',
+        mobileMode: '📱 мобильный режим (компактный календарь)',
+        topClock: '🕰 строка времени и даты сверху',
+        topClockOpen: 'открыть панель сцены',
         lockPlace: '📍 Закрепить место — тег ИИ не сможет его изменить',
         unlockPlace: '📍 Открепить место — ИИ снова может его менять',
         copyFail: '⚠️ Не удалось скопировать. Текст инструкции выведен в консоль.',
@@ -480,6 +512,42 @@ const I18N = {
         clockAnalog: 'Аналоговые',
         clockMechanical: 'Механические',
         clockStyleAria: 'Вид часов',
+        slideTimeline: 'лента времени',
+        timeMode: 'Управление временем',
+        timeModeAuto: 'авто: макс. +1 день',
+        timeModeAsk: 'спрашивать перед сменой дня',
+        timeModeManual: 'только вручную',
+        dayChanged: 'День {from} → {to}',
+        dayClamped: 'тег ИИ просил день {requested} — применено {to}',
+        dayUndo: '↩ отменить',
+        dayUndone: 'День возвращён на {day}',
+        dayDismiss: '×',
+        dayManualIgnored: 'ИИ просил день {requested}, но включён ручной режим — остался день {day}',
+        dayPendingAsk: 'ИИ хочет сменить день: {from} → {to}',
+        dayAccept: 'принять',
+        dayLeave: 'оставить день {day}',
+        dayAccepted: 'День изменён: {from} → {to}',
+        dayDeclined: 'Оставлен день {day}',
+        dayLogTitle: 'Журнал дней',
+        dayLogAi: 'ИИ',
+        dayLogUser: 'вручную',
+        dayLogRow: '{from} → {to} · {by}',
+        dayLogClamped: 'просил {requested}',
+        timelineTitle: '🕰 Лента времени',
+        timelineHint: '📜 События по ходу истории. Нажми на точку — откроется сообщение. Свайпы и регенерации откатывают свои точки.',
+        timelineRefresh: 'обновить',
+        timelineClear: 'очистить',
+        timelineEmpty: 'пока нет событий — они появятся, когда ИИ добавит тег сцены',
+        timelineNow: 'сейчас',
+        timelineDay: 'День {day}',
+        timelineNextDay: 'следующий день',
+        timelineUnknownTime: 'время не указано',
+        timelineDayJump: 'открыть сообщение #{n}',
+        durMin: '+{n} мин',
+        durHour: '+{h} ч',
+        durHourMin: '+{h} ч {m} мин',
+        durDay: '+{d} д',
+        durDayHour: '+{d} д {h} ч',
     },
     en: {
         tagHint: 'The AI updates the scene with a tag at the end of a message: <code>[[scene: day=+1; place=Night Palace; time=morning; present=Rhysand; open=talk with Feyre]]</code> — the tag is stripped from the text.',
@@ -533,7 +601,9 @@ const I18N = {
         testApplied: '✅ Sample tag applied — the panel works.',
         copyOk: '✅ Instruction copied (without the state line) — paste it into Author\'s Note.',
         dayRollback: 'allow rolling the day back',
-        mobileMode: '📱 mobile mode (FAB + compact calendar)',
+        mobileMode: '📱 mobile mode (compact calendar)',
+        topClock: '🕰 time & date bar on top',
+        topClockOpen: 'open scene panel',
         lockPlace: '📍 Lock the place — the AI tag cannot change it',
         unlockPlace: '📍 Unlock the place — the AI can change it again',
         copyFail: '⚠️ Copy failed. The instruction text was printed to the console.',
@@ -554,6 +624,42 @@ const I18N = {
         clockAnalog: 'Analog',
         clockMechanical: 'Mechanical',
         clockStyleAria: 'Clock style',
+        slideTimeline: 'timeline',
+        timeMode: 'Time control',
+        timeModeAuto: 'auto: max +1 day',
+        timeModeAsk: 'ask before changing the day',
+        timeModeManual: 'manual only',
+        dayChanged: 'Day {from} → {to}',
+        dayClamped: 'the AI tag asked for day {requested} — applied {to}',
+        dayUndo: '↩ undo',
+        dayUndone: 'Day rolled back to {day}',
+        dayDismiss: '×',
+        dayManualIgnored: 'The AI asked for day {requested}, but manual mode is on — day {day} kept',
+        dayPendingAsk: 'The AI wants to change the day: {from} → {to}',
+        dayAccept: 'accept',
+        dayLeave: 'keep day {day}',
+        dayAccepted: 'Day changed: {from} → {to}',
+        dayDeclined: 'Day {day} kept',
+        dayLogTitle: 'Day log',
+        dayLogAi: 'AI',
+        dayLogUser: 'manual',
+        dayLogRow: '{from} → {to} · {by}',
+        dayLogClamped: 'asked {requested}',
+        timelineTitle: '🕰 Timeline',
+        timelineHint: '📜 Events along the story. Click a dot to jump to the message. Swipes and regenerations roll back their own dots.',
+        timelineRefresh: 'refresh',
+        timelineClear: 'clear',
+        timelineEmpty: 'no events yet — they appear when the AI adds a scene tag',
+        timelineNow: 'now',
+        timelineDay: 'Day {day}',
+        timelineNextDay: 'next day',
+        timelineUnknownTime: 'time not set',
+        timelineDayJump: 'open message #{n}',
+        durMin: '+{n} min',
+        durHour: '+{h} h',
+        durHourMin: '+{h} h {m} min',
+        durDay: '+{d} d',
+        durDayHour: '+{d} d {h} h',
     },
     uk: {
         tagHint: 'ШІ оновлює стан тегом наприкінці повідомлення: <code>[[scene: день=+1; місце=Палац Ночі; час=ранок; поруч=Ризанд; висить=розмова з Фейрою]]</code> — тег вирізається з тексту.',
@@ -607,7 +713,9 @@ const I18N = {
         testApplied: '✅ Приклад тегу застосовано — панель працює.',
         copyOk: '✅ Скопійовано лише інструкцію (без рядка стану) — вставте в Author\'s Note.',
         dayRollback: 'дозволяти відкат дня назад',
-        mobileMode: '📱 мобільний режим (FAB + компактний календар)',
+        mobileMode: '📱 мобільний режим (компактний календар)',
+        topClock: '🕰 рядок часу й дати зверху',
+        topClockOpen: 'відкрити панель сцени',
         lockPlace: '📍 Закріпити місце — тег ШІ не зможе його змінити',
         unlockPlace: '📍 Відкріпити місце — ШІ знову може його змінювати',
         copyFail: '⚠️ Не вдалося скопіювати. Текст інструкції виведено в консоль.',
@@ -628,6 +736,42 @@ const I18N = {
         clockAnalog: 'Аналогові',
         clockMechanical: 'Механічні',
         clockStyleAria: 'Вигляд годинника',
+        slideTimeline: 'стрічка часу',
+        timeMode: 'Керування часом',
+        timeModeAuto: 'авто: макс. +1 день',
+        timeModeAsk: 'питати перед зміною дня',
+        timeModeManual: 'лише вручну',
+        dayChanged: 'День {from} → {to}',
+        dayClamped: 'тег ШІ просив день {requested} — застосовано {to}',
+        dayUndo: '↩ скасувати',
+        dayUndone: 'День повернено на {day}',
+        dayDismiss: '×',
+        dayManualIgnored: 'ШІ просив день {requested}, але увімкнено ручний режим — лишився день {day}',
+        dayPendingAsk: 'ШІ хоче змінити день: {from} → {to}',
+        dayAccept: 'прийняти',
+        dayLeave: 'лишити день {day}',
+        dayAccepted: 'День змінено: {from} → {to}',
+        dayDeclined: 'Лишено день {day}',
+        dayLogTitle: 'Журнал днів',
+        dayLogAi: 'ШІ',
+        dayLogUser: 'вручну',
+        dayLogRow: '{from} → {to} · {by}',
+        dayLogClamped: 'просив {requested}',
+        timelineTitle: '🕰 Стрічка часу',
+        timelineHint: '📜 Події по ходу історії. Натисни на точку — відкриється повідомлення. Свайпи й регенерації відкочують свої точки.',
+        timelineRefresh: 'оновити',
+        timelineClear: 'очистити',
+        timelineEmpty: 'подій поки немає — з\'являться, коли ШІ додасть тег сцени',
+        timelineNow: 'зараз',
+        timelineDay: 'День {day}',
+        timelineNextDay: 'наступний день',
+        timelineUnknownTime: 'час не вказано',
+        timelineDayJump: 'відкрити повідомлення #{n}',
+        durMin: '+{n} хв',
+        durHour: '+{h} год',
+        durHourMin: '+{h} год {m} хв',
+        durDay: '+{d} д',
+        durDayHour: '+{d} д {h} год',
     },
     sv: {
         tagHint: 'AI:n uppdaterar scenen med en tagg i slutet av ett meddelande: <code>[[scene: dag=+1; plats=Nattpalatset; tid=morgon; närvarande=Rhysand; trådar=samtal med Feyre]]</code> — taggen klipps bort från texten.',
@@ -681,7 +825,9 @@ const I18N = {
         testApplied: '✅ Exempeltaggen tillämpad — panelen fungerar.',
         copyOk: '✅ Endast instruktionen kopierades (utan tillståndsraden) — klistra in den i Author\'s Note.',
         dayRollback: 'tillåt att dagen går bakåt',
-        mobileMode: '📱 mobilläge (FAB + kompakt kalender)',
+        mobileMode: '📱 mobilläge (kompakt kalender)',
+        topClock: '🕰 tid- och datumrad överst',
+        topClockOpen: 'öppna scenpanelen',
         lockPlace: '📍 Lås platsen — AI-taggen kan inte ändra den',
         unlockPlace: '📍 Lås upp platsen — AI:n kan ändra den igen',
         copyFail: '⚠️ Kunde inte kopiera. Instruktionstexten skrevs ut i konsolen.',
@@ -702,6 +848,42 @@ const I18N = {
         clockAnalog: 'Analoga',
         clockMechanical: 'Mekaniska',
         clockStyleAria: 'Klockstil',
+        slideTimeline: 'tidslinje',
+        timeMode: 'Tidskontroll',
+        timeModeAuto: 'auto: max +1 dag',
+        timeModeAsk: 'fråga innan dagen byts',
+        timeModeManual: 'endast manuellt',
+        dayChanged: 'Dag {from} → {to}',
+        dayClamped: 'AI-taggen bad om dag {requested} — tillämpat {to}',
+        dayUndo: '↩ ångra',
+        dayUndone: 'Dagen återställd till {day}',
+        dayDismiss: '×',
+        dayManualIgnored: 'AI:n bad om dag {requested}, men manuellt läge är på — dag {day} behålls',
+        dayPendingAsk: 'AI:n vill byta dag: {from} → {to}',
+        dayAccept: 'acceptera',
+        dayLeave: 'behåll dag {day}',
+        dayAccepted: 'Dag ändrad: {from} → {to}',
+        dayDeclined: 'Dag {day} behålls',
+        dayLogTitle: 'Daglogg',
+        dayLogAi: 'AI',
+        dayLogUser: 'manuellt',
+        dayLogRow: '{from} → {to} · {by}',
+        dayLogClamped: 'bad om {requested}',
+        timelineTitle: '🕰 Tidslinje',
+        timelineHint: '📜 Händelser genom historien. Klicka på en punkt för att öppna meddelandet. Svep och regenereringar rullar tillbaka sina egna punkter.',
+        timelineRefresh: 'uppdatera',
+        timelineClear: 'rensa',
+        timelineEmpty: 'inga händelser än — de dyker upp när AI:n lägger till en s-centagg',
+        timelineNow: 'nu',
+        timelineDay: 'Dag {day}',
+        timelineNextDay: 'nästa dag',
+        timelineUnknownTime: 'tid ej satt',
+        timelineDayJump: 'öppna meddelande #{n}',
+        durMin: '+{n} min',
+        durHour: '+{h} tim',
+        durHourMin: '+{h} tim {m} min',
+        durDay: '+{d} d',
+        durDayHour: '+{d} d {h} tim',
     },
 };
 
@@ -791,6 +973,11 @@ function applyLanguageInner() {
     renderCharHints();
     renderStats();
     renderFloating();
+    renderTopClock();
+    renderDayLog();
+    renderPendingDay();
+    renderDayNotice();
+    renderTimeline();
     renderDiagResult();
 }
 
@@ -819,7 +1006,7 @@ function emptyState() {
 
 function getSettings() {
     if (!extension_settings[MODULE] || typeof extension_settings[MODULE] !== 'object') {
-        extension_settings[MODULE] = { enabled: true, inject: true, role: 'system', floating: true, floatPos: null, floatPosMobile: null, weatherIntegration: true, auraIntegration: true, theme: 'auto', lang: 'ru', debug: false, allowDayRollback: false, mobile: true, floatPeek: true, fabPos: null, clockStyle: 'mechanical' };
+        extension_settings[MODULE] = { enabled: true, inject: true, role: 'system', floating: true, floatPos: null, floatPosMobile: null, weatherIntegration: true, auraIntegration: true, theme: 'auto', lang: 'ru', debug: false, allowDayRollback: false, mobile: true, topClock: true, floatPeek: true, clockStyle: 'mechanical', timeMode: 'auto' };
     }
     const s = extension_settings[MODULE];
     if (typeof s.enabled !== 'boolean') s.enabled = true;
@@ -833,11 +1020,14 @@ function getSettings() {
     if (typeof s.debug !== 'boolean') s.debug = false;
     if (typeof s.allowDayRollback !== 'boolean') s.allowDayRollback = false;
     if (typeof s.mobile !== 'boolean') s.mobile = true;
+    if (typeof s.topClock !== 'boolean') s.topClock = true;
     if (typeof s.floatPeek !== 'boolean') s.floatPeek = true;
     if (s.clockStyle !== 'analog' && s.clockStyle !== 'mechanical') s.clockStyle = 'mechanical';
-    if (s.fabPos && (typeof s.fabPos.x !== 'number' || typeof s.fabPos.y !== 'number')) s.fabPos = null;
+    if (!['auto', 'ask', 'manual'].includes(s.timeMode)) s.timeMode = 'auto';
     if (s.floatPosMobile && (typeof s.floatPosMobile.x !== 'number' || typeof s.floatPosMobile.y !== 'number')) s.floatPosMobile = null;
     if (s.floatPos && (typeof s.floatPos.x !== 'number' || typeof s.floatPos.y !== 'number')) s.floatPos = null;
+    // Мусор от удалённой плавающей кнопки (до 0.17.2): позиция FAB больше не нужна
+    if ('fabPos' in s) delete s.fabPos;
     return s;
 }
 
@@ -874,7 +1064,61 @@ function getState() {
     if (!s.custom || typeof s.custom !== 'object' || Array.isArray(s.custom)) s.custom = {};
     if (!Array.isArray(s.locked)) s.locked = [];
     s.locked = s.locked.filter((x) => x === 'place');
+    // Время и день — единый источник правды: день сессии = календарный день,
+    // точное время из текста сцены («00:10») главнее сохранённых часов.
+    s.sessionDay = s.day;
+    const exactClock = parseClockFromText(s.timeOfDay);
+    if (exactClock) {
+        s.sessionHour = exactClock.hour;
+        s.sessionMinute = exactClock.minute;
+        s.clockSet = true;
+    }
     return s;
+}
+
+// «00:10», «8:20», «в 14.30» из поля «Время» → { hour, minute } или null
+const CLOCK_IN_TEXT_RE = /(?:^|[^\d])(\d{1,2})\s*[:.]\s*(\d{2})(?!\d)/;
+function parseClockFromText(text) {
+    const s = String(text ?? '');
+    if (!s.trim()) return null;
+    const m = s.match(CLOCK_IN_TEXT_RE);
+    if (!m) return null;
+    const hour = parseInt(m[1], 10);
+    const minute = parseInt(m[2], 10);
+    if (!Number.isInteger(hour) || !Number.isInteger(minute)) return null;
+    if (hour < 0 || hour > 23 || minute < 0 || minute > 59) return null;
+    return { hour, minute };
+}
+
+function formatClock(hour, minute) {
+    return pad2(((Number(hour) % 24) + 24) % 24) + ':' + pad2(Math.max(0, Math.min(59, Number(minute) || 0)));
+}
+
+// Приводит часы сессии к тексту сцены: точное ЧЧ:ММ синхронизирует и clockSet,
+// а текст-фаза («вечер») снимает ручную точность, чтобы работало «≈».
+function syncClockFromSceneText(state) {
+    const exact = parseClockFromText(state.timeOfDay);
+    if (exact) {
+        state.sessionHour = exact.hour;
+        state.sessionMinute = exact.minute;
+        state.clockSet = true;
+        return true;
+    }
+    state.clockSet = false;
+    return false;
+}
+
+// Заменяет/дописывает точное время в поле «Время» после ручного ±час
+function updateSceneTimeText(state, hour, minute) {
+    const clock = formatClock(hour, minute);
+    const txt = String(state.timeOfDay || '').trim();
+    if (CLOCK_IN_TEXT_RE.test(txt)) {
+        state.timeOfDay = txt.replace(/(\d{1,2})\s*[:.]\s*(\d{2})(?!\d)/, clock);
+    } else if (txt) {
+        state.timeOfDay = txt + ', ' + clock;
+    } else {
+        state.timeOfDay = clock;
+    }
 }
 
 // Поле, которое тег ИИ не имеет права менять (закреплено пользователем)
@@ -911,9 +1155,10 @@ function pad2(n) {
     return String(n).padStart(2, '0');
 }
 
-// Счётчик времени сессии: день + часы:минуты
+// Строка под часами: тот же день и то же время, что и на циферблате
 function elapsedTimeString(state) {
-    return t('day') + ' ' + state.sessionDay + ', ' + pad2(state.sessionHour) + ':' + pad2(state.sessionMinute);
+    const info = sceneClockInfo(state);
+    return info.dayText + ', ' + (info.approximate ? '≈' : '') + info.timeText;
 }
 
 /* ---- визуальные часы времени в игре ---- */
@@ -949,22 +1194,28 @@ function spClockTextPhase(text) {
 
 /**
  * Что показывают часы:
- *  - clockSet=true — точное время сессии (sessionHour:sessionMinute);
- *  - clockSet=false, но timeOfDay — «утро/вечер/сумерки/ночь…» — примерное
- *    время этой фазы (как в Magic Aura: 06:00, 12:30, 18:15, 20:30, 23:30);
+ *  - точное ЧЧ:ММ в поле «Время» («00:10») — самый главный источник;
+ *  - clockSet=true — точное время (ручные ±час или синхронизированное с текстом);
+ *  - иначе текст-фаза «утро/вечер/сумерки/ночь…» — примерное время фазы (≈);
  *  - иначе — время сессии (обычно 00:00) и подсказка, что время не задано.
  */
 function sceneClockInfo(state) {
+    const txt = String(state.timeOfDay || '').trim();
+    const exactText = parseClockFromText(txt);
     let hour = ((((Number(state.sessionHour) || 0) % 24) + 24) % 24);
     let minute = ((((Number(state.sessionMinute) || 0) % 60) + 60) % 60);
-    const txt = String(state.timeOfDay || '').trim();
     const textPhase = spClockTextPhase(txt);
     let approximate = false;
     let source = 'session';
-    const approxPhase = !state.clockSet && textPhase ? textPhase : null;
     let phaseId = spClockPhaseForHour(hour + minute / 60);
-    if (approxPhase) {
-        const p = SP_CLOCK_PHASES.find((x) => x.id === approxPhase);
+
+    if (exactText) {
+        hour = exactText.hour;
+        minute = exactText.minute;
+        phaseId = spClockPhaseForHour(hour + minute / 60);
+        source = 'text';
+    } else if (!state.clockSet && textPhase) {
+        const p = SP_CLOCK_PHASES.find((x) => x.id === textPhase);
         if (p) {
             hour = p.hour;
             minute = p.minute;
@@ -973,9 +1224,11 @@ function sceneClockInfo(state) {
             source = 'text';
         }
     }
+
     const phase = SP_CLOCK_PHASES.find((x) => x.id === phaseId) || SP_CLOCK_PHASES[SP_CLOCK_PHASES.length - 1];
     let sub;
-    if (source === 'text') sub = t('clockByText') + ' · ' + txt;
+    if (exactText) sub = t('clockByText') + ' · ' + txt;
+    else if (source === 'text') sub = t('clockByText') + ' · ' + txt;
     else if (state.clockSet) sub = t('clockBySession');
     else sub = t('clockNotSet');
     return {
@@ -984,9 +1237,10 @@ function sceneClockInfo(state) {
         phaseId: phase.id,
         phaseIcon: phase.icon,
         phaseLabel: t(phase.labelKey),
-        timeText: pad2(Math.floor(hour)) + ':' + pad2(minute),
-        dayText: t('day') + ' ' + state.sessionDay,
+        timeText: formatClock(Math.floor(hour), minute),
+        dayText: t('day') + ' ' + state.day,
         approximate,
+        exact: !!exactText || !!state.clockSet,
         source,
         sub,
     };
@@ -1015,39 +1269,33 @@ function renderSceneClock(state) {
     $clock.find('.scene-clock-hour-hand').attr('transform', 'rotate(' + hourAngle + ' 50 50)');
 }
 
-// Сдвиг часов сессии (с переносом через сутки, не ниже day 1 / 00:00)
+// Сдвиг времени в игре на ±час (с переносом через сутки, не ниже день 1 / 00:00).
+// Часы и календарь — один день: переход через полночь двигает день сцены.
 function shiftSessionHour(delta) {
     const state = getState();
+    const oldDay = state.day;
     const info = sceneClockInfo(state);
-    // Если точное время ещё не задано, а есть только текстовое описание
-    // («вечер» → ≈18:15), отсчитываем час от примерного времени фазы, а не от 00:00.
-    const fromText = !state.clockSet && info.source === 'text';
-    const baseHour = fromText ? info.hour : Number(state.sessionHour) || 0;
-    const baseMinute = fromText ? info.minute : Number(state.sessionMinute) || 0;
-    let total = state.sessionDay * 1440 + baseHour * 60 + baseMinute + delta * 60;
-    const minTotal = 1440; // day 1, 00:00
+    const baseMinutes = Math.floor(info.hour) * 60 + info.minute;
+    let total = state.day * 1440 + baseMinutes + delta * 60;
+    const minTotal = 1440; // день 1, 00:00
     if (total < minTotal) total = minTotal;
-    state.sessionDay = Math.floor(total / 1440);
+    const newDay = Math.floor(total / 1440);
     const rest = total % 1440;
+    state.day = newDay;
+    state.sessionDay = newDay;
     state.sessionHour = Math.floor(rest / 60);
     state.sessionMinute = rest % 60;
     state.clockSet = true;
+    updateSceneTimeText(state, state.sessionHour, state.sessionMinute);
+    if (newDay !== oldDay) {
+        const entry = logDayChange({ from: oldDay, to: newDay, by: 'user' });
+        setDayNotice(entry ? dayChangeNoticeParts(entry) : [{ key: 'dayChanged', vars: { from: oldDay, to: newDay } }]);
+    }
     commit();
     recordSnapshot();
     syncPrompt();
     refresh();
-    applyAuraEffect();
-}
-
-// Сдвиг дней сессии (не ниже 1)
-function shiftSessionDay(delta) {
-    const state = getState();
-    state.sessionDay = Math.max(1, state.sessionDay + delta);
-    state.clockSet = true;
-    commit();
-    recordSnapshot();
-    syncPrompt();
-    refresh();
+    applyWeatherEffect();
     applyAuraEffect();
 }
 
@@ -1058,6 +1306,509 @@ function commit() {
         console.warn('[scene-panel] metadata save failed', e);
     }
     renderFloating();
+    renderTopClock();
+}
+
+/* ---- Журнал дней, отложенная смена дня, лента событий ---- */
+
+function getDayLog() {
+    if (!Array.isArray(chat_metadata[DAYLOG_KEY])) chat_metadata[DAYLOG_KEY] = [];
+    return chat_metadata[DAYLOG_KEY];
+}
+
+function logDayChange(info) {
+    try {
+        const entry = {
+            ts: Date.now(),
+            from: Number(info.from) || 1,
+            to: Number(info.to) || 1,
+            by: info.by || 'ai',
+            messageId: Number.isFinite(Number(info.messageId)) ? Number(info.messageId) : undefined,
+            requested: Number.isFinite(Number(info.requested)) ? Number(info.requested) : undefined,
+            clamped: !!info.clamped,
+        };
+        const log = getDayLog();
+        log.push(entry);
+        while (log.length > MAX_DAYLOG) log.shift();
+        renderDayLog();
+        return entry;
+    } catch (e) {
+        console.warn('[scene-panel] daylog failed', e);
+        return null;
+    }
+}
+
+// Подчищает журнал дней от вклада сообщения (свайп/регенерация/удаление тега).
+// Возвращает true, если записи этого сообщения были и убраны.
+function removeDayLogForMessage(messageId) {
+    try {
+        const log = getDayLog();
+        const id = Number(messageId);
+        const next = log.filter((e) => !(e && Number(e.messageId) === id));
+        if (next.length !== log.length) {
+            chat_metadata[DAYLOG_KEY] = next;
+            renderDayLog();
+            return true;
+        }
+    } catch (e) {
+        console.warn('[scene-panel] daylog cleanup failed', e);
+    }
+    return false;
+}
+
+function undoDayChange(ts) {
+    const log = getDayLog();
+    const idx = log.findIndex((e) => Number(e.ts) === Number(ts));
+    if (idx < 0) return;
+    const entry = log[idx];
+    const state = getState();
+    state.day = Math.max(1, Number(entry.from) || 1);
+    state.sessionDay = state.day;
+    log.splice(idx, 1);
+    setDayNotice([{ key: 'dayUndone', vars: { day: state.day } }]);
+    commit();
+    recordSnapshot();
+    syncPrompt();
+    refresh();
+    applyWeatherEffect();
+    applyAuraEffect(true);
+}
+
+function getPendingDay() {
+    const p = chat_metadata[PENDING_DAY_KEY];
+    if (!p || typeof p !== 'object') return null;
+    const from = Number(p.from);
+    const to = Number(p.to);
+    if (!Number.isFinite(from) || !Number.isFinite(to) || to <= from) return null;
+    return p;
+}
+
+function setPendingDay(pending) {
+    if (pending) chat_metadata[PENDING_DAY_KEY] = pending;
+    else delete chat_metadata[PENDING_DAY_KEY];
+    // Ожидание снято (приняли/отклонили/пришло новое сообщение) — убираем
+    // и тост с кнопками, иначе он висит с нерабочими кнопками до таймаута.
+    if (!pending) {
+        const $toast = $('#scene_panel_day_toast');
+        if ($toast.find('[data-pending-accept], [data-pending-decline]').length > 0) hideDayToast();
+    }
+    renderPendingDay();
+}
+
+function getTimeline() {
+    if (!Array.isArray(chat_metadata[TIMELINE_KEY])) chat_metadata[TIMELINE_KEY] = [];
+    return chat_metadata[TIMELINE_KEY];
+}
+
+function messageSwipeId(message) {
+    if (!message || typeof message !== 'object') return 0;
+    if (Number.isFinite(Number(message.swipe_id))) return Number(message.swipe_id);
+    if (Number.isFinite(Number(message.swipe))) return Number(message.swipe);
+    return 0;
+}
+
+function firstSummaryLine(text) {
+    const cleaned = String(text || '')
+        .replace(/\r/g, '')
+        .split('\n')
+        .map((line) => line.replace(/^[\s>*_`#~-]+/, '').replace(/[*_`]+/g, '').trim())
+        .find((line) => line.length > 0);
+    if (!cleaned) return '';
+    return cleaned.length > 110 ? cleaned.slice(0, 109).trimEnd() + '…' : cleaned;
+}
+
+function timelineEntryFromState(state, extra) {
+    const info = sceneClockInfo(state);
+    return {
+        ts: Date.now(),
+        day: state.day,
+        time: state.timeOfDay || '',
+        clock: info.timeText,
+        minutes: Math.floor(info.hour) * 60 + info.minute,
+        approximate: !!info.approximate,
+        hasClock: !!(info.exact || info.approximate),
+        place: state.place || '',
+        present: (state.present || []).slice(0, 8),
+        mood: state.mood || '',
+        weather: state.weather || '',
+        ...extra,
+    };
+}
+
+function upsertTimelineEntry(entry) {
+    try {
+        const list = getTimeline();
+        const msgId = Number.isFinite(Number(entry.msgId)) ? Number(entry.msgId) : -1;
+        const swipeId = Number.isFinite(Number(entry.swipeId)) ? Number(entry.swipeId) : 0;
+        const full = { ...entry, msgId, swipeId, id: msgId + ':' + swipeId };
+        // У сообщения всегда одна актуальная точка: отклонённые свайпы/регенерации
+        // не должны оставлять свои следы в ленте.
+        const cleaned = list.filter((e) => e && Number(e.msgId) !== msgId);
+        cleaned.push(full);
+        cleaned.sort((a, b) => (Number(a.msgId) - Number(b.msgId)) || (Number(a.ts) - Number(b.ts)));
+        while (cleaned.length > MAX_TIMELINE) cleaned.shift();
+        chat_metadata[TIMELINE_KEY] = cleaned;
+        renderTimeline();
+        return full;
+    } catch (e) {
+        console.warn('[scene-panel] timeline failed', e);
+        return null;
+    }
+}
+
+// swipeId === undefined — убрать все точки этого сообщения (свайп без тега, удаление)
+function removeTimelineEntry(msgId, swipeId) {
+    try {
+        const list = getTimeline();
+        const anySwipe = swipeId === undefined || swipeId === null;
+        const next = list.filter((e) => {
+            if (!e || Number(e.msgId) !== Number(msgId)) return true;
+            return !anySwipe && Number(e.swipeId) !== Number(swipeId);
+        });
+        if (next.length !== list.length) {
+            chat_metadata[TIMELINE_KEY] = next;
+            renderTimeline();
+        }
+    } catch (e) {
+        console.warn('[scene-panel] timeline cleanup failed', e);
+    }
+}
+
+function formatDuration(mins) {
+    const m = Math.max(0, Math.round(Number(mins) || 0));
+    if (m < 60) return t('durMin').replace('{n}', m);
+    const h = Math.floor(m / 60);
+    const rest = m % 60;
+    if (h < 24) return rest ? t('durHourMin').replace('{h}', h).replace('{m}', rest) : t('durHour').replace('{h}', h);
+    const d = Math.floor(h / 24);
+    const rh = h % 24;
+    return rh ? t('durDayHour').replace('{d}', d).replace('{h}', rh) : t('durDay').replace('{d}', d);
+}
+
+// ---- Уведомления о смене дня ----
+
+let dayNoticeState = null;
+let dayToastTimer = null;
+
+function partsText(parts) {
+    return (parts || [])
+        .map((p) => {
+            if (!p) return '';
+            if (p.key) return p.vars ? tf(p.key, p.vars) : t(p.key);
+            return String(p.text ?? '');
+        })
+        .filter(Boolean)
+        .join(' ');
+}
+
+function dayChangeNoticeParts(entry) {
+    const parts = [{ key: 'dayChanged', vars: { from: entry.from, to: entry.to } }];
+    if (entry.clamped && entry.requested !== undefined) {
+        parts.push({ key: 'dayClamped', vars: { requested: entry.requested, to: entry.to } });
+    }
+    return parts;
+}
+
+function setDayNotice(parts, opts = {}) {
+    dayNoticeState = parts && parts.length ? { parts, undoTs: opts.undoTs } : null;
+    renderDayNotice();
+}
+
+function renderDayNotice() {
+    const $n = $('#scene_panel_day_notice');
+    if ($n.length === 0) return;
+    if (!dayNoticeState) {
+        $n.prop('hidden', true).empty();
+        return;
+    }
+    $n.prop('hidden', false).empty();
+    $n.append($('<span>').addClass('scene-notice-text').text(partsText(dayNoticeState.parts)));
+    if (dayNoticeState.undoTs !== undefined && dayNoticeState.undoTs !== null) {
+        $n.append(
+            $('<button type="button">')
+                .addClass('scene-notice-btn')
+                .attr('data-day-undo', String(dayNoticeState.undoTs))
+                .text(t('dayUndo')),
+        );
+    }
+    $n.append(
+        $('<button type="button">')
+            .addClass('scene-notice-btn scene-notice-x')
+            .attr('data-day-dismiss', '1')
+            .attr('title', t('dayDismiss'))
+            .text('×'),
+    );
+}
+
+function ensureDayToast() {
+    let $toast = $('#scene_panel_day_toast');
+    if ($toast.length === 0) {
+        $toast = $('<div id="scene_panel_day_toast" class="scene-day-toast" role="status"></div>').appendTo('body');
+    }
+    return $toast;
+}
+
+function hideDayToast() {
+    if (dayToastTimer) {
+        clearTimeout(dayToastTimer);
+        dayToastTimer = null;
+    }
+    $('#scene_panel_day_toast').removeClass('is-open');
+}
+
+function notifyDayChange(entry) {
+    if (!entry) return;
+    const $toast = ensureDayToast();
+    $toast.empty();
+    $toast.append($('<span>').text(partsText(dayChangeNoticeParts(entry))));
+    $toast.append(
+        $('<button type="button">')
+            .addClass('scene-notice-btn')
+            .attr('data-day-undo', String(entry.ts))
+            .text(t('dayUndo')),
+    );
+    $toast.append(
+        $('<button type="button">')
+            .addClass('scene-notice-btn scene-notice-x')
+            .attr('data-day-toast-close', '1')
+            .text('×'),
+    );
+    $toast.addClass('is-open');
+    if (dayToastTimer) clearTimeout(dayToastTimer);
+    dayToastTimer = setTimeout(() => {
+        $toast.removeClass('is-open');
+        dayToastTimer = null;
+    }, 9000);
+}
+
+// Предложение дня в режиме «спрашивать» тоже должно быть заметным
+function notifyPendingDay() {
+    const p = getPendingDay();
+    if (!p) return;
+    const $toast = ensureDayToast();
+    $toast.empty();
+    const parts = [{ key: 'dayPendingAsk', vars: { from: p.from, to: p.to, day: p.from } }];
+    if (p.clamped && p.requested !== undefined) {
+        parts.push({ key: 'dayClamped', vars: { requested: p.requested, to: p.to } });
+    }
+    $toast.append($('<span>').text(partsText(parts)));
+    $toast.append(
+        $('<button type="button">').addClass('scene-notice-btn').attr('data-pending-accept', '1').text(t('dayAccept')),
+    );
+    $toast.append(
+        $('<button type="button">').addClass('scene-notice-btn').attr('data-pending-decline', '1').text(tf('dayLeave', { day: p.from })),
+    );
+    $toast.addClass('is-open');
+    if (dayToastTimer) clearTimeout(dayToastTimer);
+    dayToastTimer = setTimeout(() => {
+        $toast.removeClass('is-open');
+        dayToastTimer = null;
+    }, 15000);
+}
+
+// ---- Журнал дней и отложенная смена дня ----
+
+function renderDayLog() {
+    const $box = $('#scene_panel_daylog');
+    if ($box.length === 0) return;
+    const log = getDayLog();
+    if (log.length === 0) {
+        $box.prop('hidden', true).empty();
+        return;
+    }
+    $box.prop('hidden', false).empty();
+    $box.append($('<div class="scene-daylog-title">').text(t('dayLogTitle')));
+    const lastIdx = log.length - 1;
+    log.slice(-5).forEach((entry, i, arr) => {
+        const isLast = log.length - arr.length + i === lastIdx;
+        const when = new Date(entry.ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+        const by = entry.by === 'user' ? t('dayLogUser') : t('dayLogAi');
+        const row = $('<div class="scene-daylog-row">');
+        row.append(
+            $('<span class="scene-daylog-text">').text(
+                when +
+                    ' · ' +
+                    tf('dayLogRow', { from: entry.from, to: entry.to, by }) +
+                    (entry.clamped && entry.requested !== undefined ? ' · ' + tf('dayLogClamped', { requested: entry.requested }) : ''),
+            ),
+        );
+        if (isLast) {
+            row.append(
+                $('<button type="button" class="scene-notice-btn">')
+                    .attr('data-day-undo', String(entry.ts))
+                    .attr('title', t('dayUndo'))
+                    .text('↩'),
+            );
+        }
+        $box.append(row);
+    });
+}
+
+function renderPendingDay() {
+    const $p = $('#scene_panel_pending_day');
+    if ($p.length === 0) return;
+    const p = getPendingDay();
+    if (!p) {
+        $p.prop('hidden', true).empty();
+        return;
+    }
+    $p.prop('hidden', false).empty();
+    const text = tf('dayPendingAsk', { from: p.from, to: p.to, day: p.from });
+    const parts = [{ text }];
+    if (p.clamped && p.requested !== undefined) {
+        parts.push({ key: 'dayClamped', vars: { requested: p.requested, to: p.to } });
+    }
+    $p.append($('<span>').text(partsText(parts)));
+    $p.append(
+        $('<button type="button" class="menu_button" id="scene_panel_day_accept">').text(t('dayAccept')),
+    );
+    $p.append(
+        $('<button type="button" class="menu_button" id="scene_panel_day_decline">').text(tf('dayLeave', { day: p.from })),
+    );
+}
+
+function acceptPendingDay() {
+    const p = getPendingDay();
+    if (!p) return;
+    const state = getState();
+    state.day = p.to;
+    state.sessionDay = state.day;
+    setPendingDay(null);
+    const entry = logDayChange({
+        from: p.from,
+        to: p.to,
+        by: 'ai',
+        messageId: p.messageId,
+        requested: p.requested,
+        clamped: !!p.clamped,
+    });
+    // Точка ленты этого сообщения тоже должна перейти на новый день.
+    try {
+        const list = getTimeline();
+        const hit = list.find((e) => e && Number(e.msgId) === Number(p.messageId));
+        if (hit) {
+            hit.day = p.to;
+            renderTimeline();
+        }
+    } catch (e) {
+        /* ignore */
+    }
+    setDayNotice([{ key: 'dayAccepted', vars: { from: p.from, to: p.to } }], entry ? { undoTs: entry.ts } : {});
+    commit();
+    recordSnapshot();
+    syncPrompt();
+    refresh();
+    applyWeatherEffect();
+    applyAuraEffect(true);
+}
+
+function declinePendingDay() {
+    const p = getPendingDay();
+    if (!p) return;
+    setPendingDay(null);
+    setDayNotice([{ key: 'dayDeclined', vars: { day: getState().day } }]);
+}
+
+// ---- Лента времени ----
+
+function jumpToMessage(msgId) {
+    const id = Number(msgId);
+    if (!Number.isFinite(id) || id < 0) return;
+    closeModal();
+    setTimeout(() => {
+        const el = document.querySelector(`#chat .mes[mesid="${id}"], .mes[mesid="${id}"]`);
+        if (!el) return;
+        try {
+            el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        } catch (e) {
+            el.scrollIntoView();
+        }
+        el.classList.add('scene-tl-flash');
+        setTimeout(() => el.classList.remove('scene-tl-flash'), 1400);
+    }, 80);
+}
+
+function renderTimeline() {
+    const targets = ['scene_panel_timeline'];
+    const lists = getTimeline()
+        .filter((e) => e && typeof e === 'object')
+        .slice()
+        .sort((a, b) => (Number(a.msgId) - Number(b.msgId)) || (Number(a.ts) - Number(b.ts)));
+
+    targets.forEach((id) => {
+        const root = document.getElementById(id);
+        if (!root) return;
+        root.innerHTML = '';
+        if (lists.length === 0) {
+            const empty = document.createElement('div');
+            empty.className = 'scene-panel-hint';
+            empty.textContent = t('timelineEmpty');
+            root.appendChild(empty);
+            return;
+        }
+        let prev = null;
+        lists.forEach((entry, idx) => {
+            const day = Number(entry.day) || 1;
+            const isLast = idx === lists.length - 1;
+            if (!prev || day !== Number(prev.day)) {
+                const div = document.createElement('div');
+                div.className = 'scene-tl-divider';
+                let label = tf('timelineDay', { day });
+                if (prev) label += ' · ' + t('timelineNextDay');
+                div.textContent = label;
+                root.appendChild(div);
+            } else if (prev && entry.hasClock && prev.hasClock) {
+                const diff = Number(entry.minutes) - Number(prev.minutes);
+                if (diff > 0 && diff <= 1440) {
+                    const pause = document.createElement('div');
+                    pause.className = 'scene-tl-pause';
+                    pause.textContent = formatDuration(diff);
+                    root.appendChild(pause);
+                }
+            }
+
+            const row = document.createElement('button');
+            row.type = 'button';
+            row.className = 'scene-tl-item' + (isLast ? ' is-now' : '');
+            row.setAttribute('data-tl-msg', String(entry.msgId));
+            row.title = tf('timelineDayJump', { n: Number(entry.msgId) + 1 });
+
+            const dot = document.createElement('span');
+            dot.className = 'scene-tl-dot';
+            row.appendChild(dot);
+
+            const time = document.createElement('span');
+            time.className = 'scene-tl-time';
+            const clock = entry.clock ? (entry.approximate ? '≈' : '') + entry.clock : '';
+            time.textContent = entry.hasClock && clock ? clock : t('timelineUnknownTime');
+            row.appendChild(time);
+
+            const body = document.createElement('span');
+            body.className = 'scene-tl-body';
+            const ev = document.createElement('span');
+            ev.className = 'scene-tl-event';
+            ev.textContent = entry.event || entry.time || '—';
+            body.appendChild(ev);
+            const metaParts = [];
+            if (entry.place) metaParts.push('📍 ' + entry.place);
+            if (Array.isArray(entry.present) && entry.present.length) metaParts.push('👥 ' + entry.present.join(', '));
+            if (metaParts.length) {
+                const meta = document.createElement('span');
+                meta.className = 'scene-tl-meta';
+                meta.textContent = metaParts.join(' · ');
+                body.appendChild(meta);
+            }
+            if (isLast) {
+                const now = document.createElement('span');
+                now.className = 'scene-tl-now';
+                now.textContent = t('timelineNow');
+                body.appendChild(now);
+            }
+            row.appendChild(body);
+            root.appendChild(row);
+            prev = entry;
+        });
+    });
 }
 
 function sceneText(state) {
@@ -1090,8 +1841,11 @@ function sceneInstructionText() {
         ? ' При желании добавь необязательное поле аура=… — слово сцены Magic Aura (сакура, магия, гроза, пустыня, торт).'
         : '';
     return 'ОБЯЗАТЕЛЬНО: в самом конце КАЖДОГО ответа добавляй ровно одну служебную строку формата ' +
-        '[[scene: день=…; место=…; время=…; рядом=…; висит=…; тон=…; погода=…]], подставив актуальные значения. ' +
-        'В поле «день» указывай +1, если по сюжету наступил следующий день, или итоговый номер дня; если день не сменился — повтори текущий номер дня. ' +
+        '[[scene: день=…; место=…; время=…; рядом=…; висит=…; тон=…; погода=…; событие=…]], подставив актуальные значения. ' +
+        'В поле «день» указывай +1, если по сюжету наступил следующий день, или итоговый номер дня; за один ответ день может вырасти максимум на +1, не перескакивай через несколько дней. ' +
+        'Если день не сменился — повтори текущий номер дня. ' +
+        'В поле «время» указывай точное время ЧЧ:ММ, если оно известно (например 00:10), иначе время суток словом (утро, вечер, ночь). ' +
+        'В необязательном поле «событие» одной короткой фразой опиши, что произошло в этом ответе. ' +
         'Если ничего не изменилось — просто повтори текущие значения.' +
         auraHint +
         ' Не упоминай эту строку в тексте ответа и не оборачивай её в блок кода.';
@@ -1192,7 +1946,9 @@ function refresh() {
         refreshAuraUi();
         $panel.find('#scene_panel_debug').prop('checked', !!getSettings().debug);
         $panel.find('#scene_panel_day_rollback').prop('checked', !!getSettings().allowDayRollback);
+        $panel.find('#scene_panel_time_mode').val(getSettings().timeMode || 'auto');
         $panel.find('#scene_panel_mobile').prop('checked', !!getSettings().mobile);
+        $panel.find('#scene_panel_top_clock').prop('checked', getSettings().topClock !== false);
         $panel.find('#scene_panel_theme').val(getSettings().theme);
         $panel.find('#scene_panel_elapsed_display').text(elapsedTimeString(state));
         renderSceneClock(state);
@@ -1204,12 +1960,16 @@ function refresh() {
         renderStatus();
         renderCharHints();
         renderTimeHints();
+        renderDayLog();
+        renderPendingDay();
+        renderDayNotice();
+        renderTimeline();
     }
     applyTheme();
     applyMobileMode();
     renderFloating();
     renderCalendar('scene_panel_float_cal');
-    renderFabBadge();
+    renderTopClock();
 }
 
 function readForm() {
@@ -1224,7 +1984,9 @@ function readForm() {
     const split = (raw, re) => raw.split(re).map((x) => x.trim()).filter(Boolean);
     state.date = read('date');
     state.place = read('place');
+    const prevTimeOfDay = state.timeOfDay;
     state.timeOfDay = read('timeOfDay');
+    if (state.timeOfDay !== prevTimeOfDay) syncClockFromSceneText(state);
     state.weather = read('weather');
     state.mood = read('mood');
     state.present = split(read('present'), /[,\n]/);
@@ -1254,32 +2016,44 @@ function readForm() {
 
 function shiftDay(delta) {
     const state = getState();
+    const from = state.day;
     state.day = Math.max(1, state.day + delta);
+    state.sessionDay = state.day;
+    if (state.day !== from) logDayChange({ from, to: state.day, by: 'user' });
     commit();
     recordSnapshot();
     syncPrompt();
     refresh();
+    applyWeatherEffect();
     applyAuraEffect();
 }
 
 function setDayOfMonth(dom) {
     const state = getState();
+    const from = state.day;
     state.day = absoluteDay(state, monthIndex(state), dom);
+    state.sessionDay = state.day;
+    if (state.day !== from) logDayChange({ from, to: state.day, by: 'user' });
     commit();
     recordSnapshot();
     syncPrompt();
     refresh();
+    applyWeatherEffect();
     applyAuraEffect();
 }
 
 function shiftMonth(delta) {
     const state = getState();
+    const from = state.day;
     const target = Math.max(1, monthIndex(state) + delta);
     state.day = absoluteDay(state, target, Math.min(dayOfMonth(state), state.daysInMonth));
+    state.sessionDay = state.day;
+    if (state.day !== from) logDayChange({ from, to: state.day, by: 'user' });
     commit();
     recordSnapshot();
     syncPrompt();
     refresh();
+    applyWeatherEffect();
     applyAuraEffect();
 }
 
@@ -1291,6 +2065,7 @@ function isPlaceholderValue(value) {
 function parseTag(body) {
     const out = {};
     const state = getState();
+    let dayMeta = null;
     for (const rawChunk of body.split(';')) {
         const chunk = rawChunk.trim();
         if (!chunk) continue;
@@ -1314,20 +2089,38 @@ function parseTag(body) {
             continue;
         }
         if (field === 'day') {
-            if (value === '+1' || value === 'следующий' || value === 'наступний' || value === 'nästa' || value === 'nasta') {
-                out.day = state.day + 1;
+            const v = value.trim().toLowerCase();
+            const from = state.day;
+            let wanted = null;
+            const nextWords = ['+1', 'следующий', 'следующий день', 'наступний', 'nästa', 'nasta', 'next'];
+            const plusMatch = v.match(/^\+\s*(\d+)$/);
+            if (nextWords.includes(v)) {
+                wanted = from + 1;
+            } else if (plusMatch) {
+                wanted = from + Math.max(1, parseInt(plusMatch[1], 10));
             } else {
-                const n = parseInt(value, 10);
-                if (Number.isFinite(n) && n > 0) {
-                    // Защита от отката дня назад из устаревшего Author's Note
-                    if (n < state.day && !getSettings().allowDayRollback) {
-                        if (getSettings().debug) {
-                            console.debug('[scene-panel] откат дня проигнорирован:', n, '<', state.day);
-                        }
-                    } else {
-                        out.day = n;
+                const numMatch = v.match(/^(\d+)$/);
+                if (numMatch) wanted = parseInt(numMatch[1], 10);
+            }
+            if (wanted === null || !Number.isFinite(wanted) || wanted <= 0) continue;
+            if (wanted < from) {
+                // Защита от отката дня назад из устаревшего Author's Note
+                if (!getSettings().allowDayRollback) {
+                    dayMeta = { kind: 'rollback-blocked', from, wanted };
+                    if (getSettings().debug) {
+                        console.debug('[scene-panel] откат дня проигнорирован:', wanted, '<', from);
                     }
+                } else {
+                    out.day = wanted;
+                    dayMeta = { kind: 'rollback', from, wanted, target: wanted, clamped: false };
                 }
+            } else if (wanted > from) {
+                const step = wanted - from;
+                const target = from + Math.min(step, MAX_AI_DAY_STEP);
+                out.day = target;
+                dayMeta = { kind: 'forward', from, wanted, target, clamped: step > MAX_AI_DAY_STEP };
+            } else {
+                dayMeta = { kind: 'same', from, wanted: from, target: from, clamped: false };
             }
             continue;
         }
@@ -1341,6 +2134,9 @@ function parseTag(body) {
         }
         out[field] = value;
     }
+    if (dayMeta) {
+        Object.defineProperty(out, '__dayMeta', { value: dayMeta, enumerable: false, configurable: true });
+    }
     return out;
 }
 
@@ -1349,6 +2145,7 @@ function handleMessage(messageId) {
         if (!isEnabled()) return;
         const message = getContext().chat?.[messageId];
         if (!message || typeof message.mes !== 'string') return;
+        const swipeId = messageSwipeId(message);
 
         msgSeen += 1;
         renderStatus();
@@ -1356,9 +2153,19 @@ function handleMessage(messageId) {
         // Свайп: возвращаем состояние к тому, что было до этого сообщения,
         // иначе правки отклонённых вариантов остаются в сцене.
         const restored = restoreBaseline(messageId);
+        // Новый ответ/свайп отменяет старое неподтверждённое предложение дня
+        setPendingDay(null);
+        // Свайп/регенерация заменяет прошлый вклад этого сообщения в журнал дней.
+        // Если вклад был — плашка/тост о том дне тоже устарели: убираем их,
+        // новый вариант при смене дня покажет свежие.
+        if (removeDayLogForMessage(messageId)) {
+            setDayNotice(null);
+            hideDayToast();
+        }
 
         const tag = findSceneTag(message.mes);
         if (!tag) {
+            removeTimelineEntry(messageId);
             if (restored) {
                 commit();
                 syncPrompt();
@@ -1379,32 +2186,93 @@ function handleMessage(messageId) {
         lastTagPreview = tag.body.slice(0, 120);
         lastTagPattern = tag.index;
 
+        const state = getState();
         const patch = parseTag(tag.body);
+        const dayMeta = patch.__dayMeta || null;
+        const eventField = typeof patch.event === 'string' ? patch.event.trim() : '';
+        delete patch.event;
         const auraFresh = Boolean(patch && patch.custom && hasAuraField(patch.custom));
         if (patch && patch.custom) {
-            Object.assign(getState().custom, patch.custom);
+            Object.assign(state.custom, patch.custom);
             delete patch.custom;
         }
         respectLocks(patch);
+
+        const fromDay = state.day;
+        const timeMode = getSettings().timeMode || 'auto';
+        let pendingSet = false;
+        if (patch.day !== undefined && dayMeta && dayMeta.kind === 'forward') {
+            if (timeMode === 'manual') {
+                delete patch.day;
+                setDayNotice([
+                    { key: 'dayManualIgnored', vars: { requested: dayMeta.wanted, day: fromDay } },
+                ]);
+            } else if (timeMode === 'ask') {
+                delete patch.day;
+                setPendingDay({
+                    from: fromDay,
+                    to: dayMeta.target,
+                    requested: dayMeta.wanted,
+                    clamped: !!dayMeta.clamped,
+                    messageId,
+                    ts: Date.now(),
+                });
+                pendingSet = true;
+            }
+        }
+
+        const timeChanged = patch.timeOfDay !== undefined;
         if (Object.keys(patch).length > 0) {
-            Object.assign(getState(), patch);
+            Object.assign(state, patch);
+        }
+        if (timeChanged) syncClockFromSceneText(state);
+        state.sessionDay = state.day;
+
+        if (state.day !== fromDay) {
+            const entry = logDayChange({
+                from: fromDay,
+                to: state.day,
+                by: 'ai',
+                messageId,
+                requested: dayMeta ? dayMeta.wanted : undefined,
+                clamped: !!(dayMeta && dayMeta.kind === 'forward' && dayMeta.clamped),
+            });
+            if (entry) {
+                setDayNotice(dayChangeNoticeParts(entry), { undoTs: entry.ts });
+                notifyDayChange(entry);
+            }
+        } else if (pendingSet) {
+            // ожидает решения пользователя — показываем и плашку в панели, и тост
+            notifyPendingDay();
         }
 
         if (getSettings().debug) {
-            console.debug('[scene-panel] тег найден', { pattern: tag.index, patch });
+            console.debug('[scene-panel] тег найден', { pattern: tag.index, patch, dayMeta });
         }
 
         message.mes = stripSceneTag(message.mes, tag);
         cleanMessageTags(message);
+        const eventSummary = eventField || firstSummaryLine(message.mes);
         try {
             updateMessageBlock(messageId, message, { rerenderMessage: true });
         } catch (renderError) {
             // Сообщение могло ещё не отрисоваться в DOM — сцену это не должно ломать.
             console.warn('[scene-panel] message rerender skipped', renderError);
         }
+
+        const current = getState();
+        upsertTimelineEntry(
+            timelineEntryFromState(current, {
+                msgId: messageId,
+                swipeId,
+                event: eventSummary,
+                source: 'tag',
+            }),
+        );
+
         commit();
         recordSnapshot();
-        trackStats(getState());
+        trackStats(current);
         syncPrompt();
         refresh();
         applyWeatherEffect();
@@ -1489,6 +2357,9 @@ function renderTimeHints() {
                 .on('click', () => {
                     const st = getState();
                     st.timeOfDay = current === label ? '' : label;
+                    // Чип — такой же источник времени, как поле: снимает ручную
+                    // точность у слов фазы («вечер» → ≈18:15) и возвращает её у ЧЧ:ММ.
+                    syncClockFromSceneText(st);
                     commit();
                     recordSnapshot();
                     syncPrompt();
@@ -1645,7 +2516,7 @@ function statBlock(title, list) {
 }
 
 function renderStats() {
-    const $bodies = $('#scene_panel_stats_body, #scene_panel_stats_inline_body');
+    const $bodies = $('#scene_panel_stats_body');
     if ($bodies.length === 0) return;
     const st = getStats();
     $bodies.empty();
@@ -1711,10 +2582,10 @@ function applyTheme() {
     const theme = resolveTheme();
     $('#scene_panel_modal').attr('data-sp-theme', theme);
     $('#scene_panel_float').attr('data-sp-theme', theme);
-    $('#scene_panel_fab').attr('data-sp-theme', theme);
+    $('#scene_panel_topclock').attr('data-sp-theme', theme);
 }
 
-// ---- Мобильный режим: FAB, компактный календарь, safe-area ----
+// ---- Мобильный режим: верхняя строка времени, компактный календарь, safe-area ----
 
 function isNarrow() {
     return window.innerWidth <= 768;
@@ -1731,57 +2602,52 @@ function isMobileUi() {
     }
 }
 
-// Показывать FAB только в мобильном режиме
-function mountFab() {
-    if ($('#scene_panel_fab').length > 0) return;
-    const $fab = $('<div>')
-        .attr('id', 'scene_panel_fab')
-        .addClass('scene-panel-fab')
-        .attr('title', 'Scene Panel')
+// ---- Верхняя строка времени и даты (мобильный режим) ----
+
+function mountTopClock() {
+    if ($('#scene_panel_topclock').length > 0) return;
+    const $bar = $('<div>')
+        .attr('id', 'scene_panel_topclock')
+        .addClass('scene-panel-topclock')
         .attr('role', 'button')
-        .attr('aria-label', 'Scene Panel')
-        .append($('<span>').addClass('scene-panel-fab-icon').text('☾'))
-        .append($('<span>').addClass('scene-panel-fab-badge').attr('id', 'scene_panel_fab_badge').text('1'));
-    $('body').append($fab);
+        .attr('tabindex', '0')
+        .append($('<span>').addClass('scene-panel-topclock-phase').attr('id', 'scene_panel_topclock_phase').attr('aria-hidden', 'true'))
+        .append($('<span>').addClass('scene-panel-topclock-time').attr('id', 'scene_panel_topclock_time'))
+        .append($('<span>').addClass('scene-panel-topclock-date').attr('id', 'scene_panel_topclock_date'));
+    $('body').append($bar);
 }
 
-function renderFabBadge() {
-    $('#scene_panel_fab_badge').text(String(getState().day));
+function topClockDateText(state, info) {
+    const date = String(state.date || '').trim();
+    if (date) return info.dayText + ' · ' + date;
+    const dom = dayOfMonth(state);
+    const month = String(state.monthLabel || '').trim();
+    return info.dayText + ' · ' + dom + '-е' + (month ? ', ' + month : '');
 }
 
-function applyMessFabPos() {
-    const $fab = $('#scene_panel_fab');
-    if ($fab.length === 0) return;
-    const pos = getSettings().fabPos;
-    const { w: vw, h: vh } = viewportSize();
-    const size = $fab.outerWidth() || 50;
-    const height = $fab.outerHeight() || 50;
-    if (pos && typeof pos.x === 'number' && typeof pos.y === 'number') {
-        const x = Math.max(6, Math.min(vw - size - 6, pos.x));
-        const y = Math.max(6, Math.min(vh - height - 6, pos.y));
-        $fab.css({ left: x + 'px', top: y + 'px', right: 'auto', bottom: 'auto' });
-    } else {
-        // Не используем bottom/right: на мобильном ST html имеет transform и нулевую
-        // высоту, поэтому fixed с bottom уезжает за экран.
-        const narrow = isNarrow();
-        const right = narrow ? 10 : 14;
-        const bottom = narrow ? 84 : 92;
-        const x = Math.max(6, vw - size - right);
-        const y = Math.max(6, vh - height - bottom);
-        $fab.css({ left: x + 'px', top: y + 'px', right: 'auto', bottom: 'auto' });
-    }
+function renderTopClock() {
+    const $bar = $('#scene_panel_topclock');
+    if ($bar.length === 0) return;
+    const state = getState();
+    const info = sceneClockInfo(state);
+    const timeText = (info.approximate ? '≈' : '') + info.timeText;
+    const dateText = topClockDateText(state, info);
+    $bar.find('#scene_panel_topclock_phase').text(info.phaseIcon);
+    $bar.find('#scene_panel_topclock_time').text(timeText);
+    $bar.find('#scene_panel_topclock_date').text(dateText);
+    const label = t('clockTitle') + ': ' + timeText + ' · ' + dateText + ' — ' + t('topClockOpen');
+    $bar.attr('title', label).attr('aria-label', label);
 }
 
-// Применяет/снимает мобильные классы
+// Применяет/снимает мобильные классы и видимость верхней строки времени
 function applyMobileMode() {
     const on = isMobileUi();
     document.body.classList.toggle('sp-mobile', on);
-    // НЕ .toggle(): он пишет inline display и ломает CSS (flex-центрирование)
-    const $fab = $('#scene_panel_fab');
-    if ($fab.length) {
-        $fab.attr('aria-hidden', on ? 'false' : 'true');
-        $fab.css('display', on ? 'flex' : 'none');
-    }
+    const topOn = isEnabled() && getSettings().topClock !== false;
+    document.body.classList.toggle('sp-topclock', topOn);
+    const $top = $('#scene_panel_topclock');
+    if ($top.length) $top.attr('aria-hidden', topOn ? 'false' : 'true');
+    if (topOn) renderTopClock();
     const $float = $('#scene_panel_float');
     if ($float.length) {
         if (on) {
@@ -1791,119 +2657,6 @@ function applyMobileMode() {
             $float.removeClass('is-peek');
         }
     }
-    if (on) {
-        applyMessFabPos();
-        renderFabBadge();
-    }
-}
-
-// Свайпы/тап по FAB
-function initFab() {
-    const el = document.getElementById('scene_panel_fab');
-    if (!el) return;
-
-    let startX = 0;
-    let startY = 0;
-    let origX = 0;
-    let origY = 0;
-    let dx = 0;
-    let dy = 0;
-    let dragging = false;
-    let moved = false;
-    let t0 = 0;
-
-    el.addEventListener('pointerdown', (e) => {
-        if (typeof e.button === 'number' && e.button !== 0) return;
-        const rect = el.getBoundingClientRect();
-        startX = e.clientX;
-        startY = e.clientY;
-        origX = rect.left;
-        origY = rect.top;
-        dx = 0;
-        dy = 0;
-        moved = false;
-        dragging = true;
-        t0 = Date.now();
-        try {
-            el.setPointerCapture(e.pointerId);
-        } catch (err) {
-            /* ignore */
-        }
-    });
-
-    el.addEventListener('pointermove', (e) => {
-        if (!dragging) return;
-        dx = e.clientX - startX;
-        dy = e.clientY - startY;
-        if (Math.abs(dx) > 10 || Math.abs(dy) > 10) moved = true;
-        if (!moved) return;
-        const size = el.offsetWidth || 48;
-        const height = el.offsetHeight || 48;
-        const { w: vw, h: vh } = viewportSize();
-        const x = Math.max(6, Math.min(vw - size - 6, origX + dx));
-        const y = Math.max(6, Math.min(vh - height - 6, origY + dy));
-        el.style.left = x + 'px';
-        el.style.top = y + 'px';
-        el.style.right = 'auto';
-        el.style.bottom = 'auto';
-        e.preventDefault();
-    });
-
-    const finish = (e) => {
-        if (!dragging) return;
-        dragging = false;
-        try {
-            el.releasePointerCapture(e.pointerId);
-        } catch (err) {
-            /* ignore */
-        }
-
-        const dt = Date.now() - t0;
-
-        if (!moved) {
-            openModal();
-            setPanelPage(0);
-            return;
-        }
-
-        const horiz = Math.abs(dx) > 45 && Math.abs(dx) > Math.abs(dy) * 1.5;
-        const vert = Math.abs(dy) > 45 && Math.abs(dy) > Math.abs(dx) * 1.5 && dt < 600;
-
-        if (horiz) {
-            openModal();
-            if (dx < 0) {
-                setPanelPage(1);
-            } else {
-                setPanelPage(0);
-                runDiagnostics();
-            }
-            return;
-        }
-
-        if (vert && dy < 0) {
-            openModal();
-            setPanelPage(0);
-            return;
-        }
-
-        // иначе — прилипание к ближайшему краю
-        const rect = el.getBoundingClientRect();
-        const center = rect.left + rect.width / 2;
-        const { w: vw, h: vh } = viewportSize();
-        const snapX = center < vw / 2 ? 8 : vw - rect.width - 8;
-        const snapY = Math.max(6, Math.min(vh - rect.height - 6, rect.top));
-        el.style.left = snapX + 'px';
-        el.style.top = snapY + 'px';
-        getSettings().fabPos = { x: Math.round(snapX), y: Math.round(snapY) };
-        try {
-            saveSettings();
-        } catch (err) {
-            /* ignore */
-        }
-    };
-
-    el.addEventListener('pointerup', finish);
-    el.addEventListener('pointercancel', finish);
 }
 
 // Скрыть плавающие элементы, когда открыта экранная клавиатура
@@ -1914,30 +2667,30 @@ function initKeyboardGuard() {
         const hidden = window.innerHeight - vv.height > 150;
         document.body.classList.toggle('sp-kb-open', hidden);
         applyFloatPos();
-        applyMessFabPos();
     };
     vv.addEventListener('resize', update);
     vv.addEventListener('scroll', update);
 }
 
-// ---- Страницы панели: сцена ⇄ статистика ----
+// ---- Страницы панели: сцена ⇄ статистика ⇄ лента времени ----
 
+const PANEL_PAGES = 3;
 let panelPage = 0;
 
-// На широком экране статистика живёт под календарём, вторая страница не нужна.
-function isDesktopLayout() {
-    return window.innerWidth >= 900;
-}
-
 function setPanelPage(idx) {
-    panelPage = isDesktopLayout() ? 0 : Math.max(0, Math.min(1, idx));
+    panelPage = Math.max(0, Math.min(PANEL_PAGES - 1, idx));
     const $track = $('#scene_panel_track');
     if ($track.length === 0) return;
-    $track.toggleClass('is-stats', panelPage === 1);
+    const slider = document.getElementById('scene_panel_slider');
+    if (slider) slider.scrollTop = 0;
+    $track.removeClass('is-stats is-timeline');
+    if (panelPage === 1) $track.addClass('is-stats');
+    if (panelPage === 2) $track.addClass('is-timeline');
     $('#scene_panel_pager .scene-panel-dot').each(function () {
         $(this).toggleClass('is-active', Number($(this).attr('data-slide')) === panelPage);
     });
     if (panelPage === 1) renderStats();
+    if (panelPage === 2) renderTimeline();
 }
 
 function initPanelSlider() {
@@ -1950,6 +2703,7 @@ function initPanelSlider() {
     let dx = 0;
     let active = false;
     let locked = null;
+    const pageWidth = 100 / PANEL_PAGES;
 
     el.addEventListener('pointerdown', (e) => {
         if (typeof e.button === 'number' && e.button !== 0) return;
@@ -1978,9 +2732,9 @@ function initPanelSlider() {
         }
         if (locked !== 'x') return;
         dx = mx;
-        const base = panelPage === 1 ? -50 : 0;
-        const shift = (dx / Math.max(1, el.clientWidth)) * 50;
-        const pos = Math.max(-50, Math.min(0, base + shift));
+        const base = -panelPage * pageWidth;
+        const shift = (dx / Math.max(1, el.clientWidth)) * pageWidth;
+        const pos = Math.max(-(PANEL_PAGES - 1) * pageWidth, Math.min(0, base + shift));
         track.style.transform = 'translateX(' + pos + '%)';
         e.preventDefault();
     });
@@ -1991,8 +2745,8 @@ function initPanelSlider() {
         track.classList.remove('is-dragging');
         track.style.transform = '';
         if (locked === 'x') {
-            if (dx < -40) setPanelPage(1);
-            else if (dx > 40) setPanelPage(0);
+            if (dx < -40) setPanelPage(panelPage + 1);
+            else if (dx > 40) setPanelPage(panelPage - 1);
             else setPanelPage(panelPage);
         }
         dx = 0;
@@ -2064,10 +2818,16 @@ function restoreStateFrom(obj) {
     if (Array.isArray(obj.present)) st.present = obj.present.slice();
     if (Array.isArray(obj.open)) st.open = obj.open.slice();
     if (obj.custom && typeof obj.custom === 'object') st.custom = JSON.parse(JSON.stringify(obj.custom));
-    if (Number.isFinite(Number(obj.sessionDay))) st.sessionDay = Math.max(1, Math.round(Number(obj.sessionDay)));
     if (Number.isFinite(Number(obj.sessionHour))) st.sessionHour = Math.min(23, Math.max(0, Math.round(Number(obj.sessionHour))));
     if (Number.isFinite(Number(obj.sessionMinute))) st.sessionMinute = Math.min(59, Math.max(0, Math.round(Number(obj.sessionMinute))));
     st.clockSet = obj.clockSet === true;
+    st.sessionDay = st.day;
+    const exactClock = parseClockFromText(st.timeOfDay);
+    if (exactClock) {
+        st.sessionHour = exactClock.hour;
+        st.sessionMinute = exactClock.minute;
+        st.clockSet = true;
+    }
     commit();
     syncPrompt();
     refresh();
@@ -2117,12 +2877,15 @@ function runDiagnostics() {
     } else if (tags.length > 0 && curIndex === -1) {
         const latest = tags[0];
         const patch = { ...latest.patch };
+        delete patch.event;
         if (patch.custom) {
             Object.assign(getState().custom, patch.custom);
             delete patch.custom;
         }
         respectLocks(patch);
         Object.assign(getState(), patch);
+        getState().sessionDay = getState().day;
+        syncClockFromSceneText(getState());
         commit();
         syncPrompt();
         refresh();
@@ -2201,6 +2964,12 @@ async function rebuildSceneFromContext() {
         const patch = parseTag(tag.body);
         const custom = patch.custom;
         delete patch.custom;
+        delete patch.event;
+        // Режимы контроля дня действуют и для тихой пересборки
+        const rebuildMode = getSettings().timeMode || 'auto';
+        if (patch.day !== undefined && patch.day > getState().day && rebuildMode !== 'auto') {
+            delete patch.day;
+        }
         if (Object.keys(patch).length === 0 && !custom) {
             setDiagParts([{ key: 'diagRebuildNoTag' }]);
             return;
@@ -2217,6 +2986,8 @@ async function rebuildSceneFromContext() {
         if (custom) Object.assign(state.custom, custom);
         respectLocks(patch);
         Object.assign(state, patch);
+        syncClockFromSceneText(state);
+        state.sessionDay = state.day;
         commit();
         recordSnapshot();
         syncPrompt();
@@ -2524,7 +3295,7 @@ function mountModal(panelHtml) {
         '  <div class="scene-panel-modal-card" role="dialog" aria-label="Scene Panel">',
         '    <div class="scene-panel-modal-head">',
         '      <span class="scene-panel-modal-title">✦ SCENE PANEL ✦</span>',
-        '      <span class="scene-panel-modal-page" id="scene_panel_page_btn" title="сцена / статистика">📊</span>',
+        '      <span class="scene-panel-modal-page" id="scene_panel_page_btn" title="сцена / статистика / лента времени">📊</span>',
         '      <span class="scene-panel-modal-day" id="scene_panel_day_label">день 1</span>',
         '      <span class="scene-panel-langs" id="scene_panel_langs">',
         '        <span class="scene-panel-lang" data-lang="ru" title="Русский">RU</span>',
@@ -2586,6 +3357,11 @@ function closeModal() {
 function bindEvents() {
     $('#scene_panel_open_modal').on('click', () => openModal());
     $('#scene_panel_topbtn').on('click', () => openModal());
+    $('#scene_panel_topclock').on('click keydown', (e) => {
+        if (e.type === 'keydown' && e.key !== 'Enter' && e.key !== ' ') return;
+        if (e.type === 'keydown') e.preventDefault();
+        openModal();
+    });
     $('#scene_panel_modal_close').on('click', () => closeModal());
     $('#scene_panel_modal').on('click', (e) => {
         if (e.target && e.target.id === 'scene_panel_modal') closeModal();
@@ -2624,6 +3400,16 @@ function bindEvents() {
     // из поля, чтобы не съедать пробелы, запятые и переводы строк на каждом нажатии.
     $panel.on('change', '[data-scene-field]', () => readForm());
     $panel.on('change', '#scene_panel_custom', () => readForm());
+    // Живое обновление часов, пока пользователь печатает время в поле «Время»
+    $panel.on('input', '[data-scene-field="timeOfDay"]', function () {
+        const state = getState();
+        state.timeOfDay = String(this.value ?? '');
+        syncClockFromSceneText(state);
+        $panel.find('#scene_panel_elapsed_display').text(elapsedTimeString(state));
+        renderSceneClock(state);
+        renderTimeHints();
+        commit();
+    });
     $panel.on('click', '#scene_panel_lock_place', (e) => {
         e.preventDefault();
         const st = getState();
@@ -2660,6 +3446,8 @@ function bindEvents() {
     $panel.on('click', '#scene_panel_reset', () => {
         recordSnapshot(); // сохраняем состояние ДО сброса, чтобы можно было восстановить
         chat_metadata[MODULE] = emptyState();
+        setDayNotice(null);
+        hideDayToast();
         commit();
         syncPrompt();
         refresh();
@@ -2766,14 +3554,28 @@ function bindEvents() {
         applyMobileMode();
     });
 
+    $panel.on('change', '#scene_panel_top_clock', (e) => {
+        getSettings().topClock = !!e.target.checked;
+        try {
+            saveSettings();
+        } catch (err) {
+            /* ignore */
+        }
+        applyMobileMode();
+        renderTopClock();
+    });
+
     // Тест пайплайна: применяет пример тега без участия модели
     $panel.on('click', '#scene_panel_test_tag', () => {
-        const sample = parseTag('день=+1; место=Тестовый зал; время=вечер; рядом=Тестовый персонаж; висит=проверка панели; погода=ясно; тон=спокойствие');
+        const sample = parseTag('день=+1; место=Тестовый зал; время=вечер; рядом=Тестовый персонаж; висит=проверка панели; погода=ясно; тон=спокойствие; событие=тест панели');
         if (sample && sample.custom) {
             Object.assign(getState().custom, sample.custom);
             delete sample.custom;
         }
+        delete sample.event;
         if (sample) Object.assign(getState(), sample);
+        syncClockFromSceneText(getState());
+        getState().sessionDay = getState().day;
         commit();
         recordSnapshot();
         trackStats(getState());
@@ -2796,8 +3598,8 @@ function bindEvents() {
         }
     });
 
-    $('#scene_panel_modal').on('click', '#scene_panel_stats_refresh, #scene_panel_stats_inline_refresh', () => renderStats());
-    $('#scene_panel_modal').on('click', '#scene_panel_stats_reset, #scene_panel_stats_inline_reset', () => {
+    $('#scene_panel_modal').on('click', '#scene_panel_stats_refresh', () => renderStats());
+    $('#scene_panel_modal').on('click', '#scene_panel_stats_reset', () => {
         if (statsTimer) {
             clearTimeout(statsTimer);
             statsTimer = null;
@@ -2811,7 +3613,63 @@ function bindEvents() {
     $('#scene_panel_pager').on('click', '.scene-panel-dot', function () {
         setPanelPage(Number($(this).attr('data-slide')) || 0);
     });
-    $('#scene_panel_page_btn').on('click', () => setPanelPage(panelPage === 0 ? 1 : 0));
+    $('#scene_panel_page_btn').on('click', () => setPanelPage((panelPage + 1) % PANEL_PAGES));
+
+    // Уведомления о смене дня, журнал дней, отложенное решение
+    $('#scene_panel_modal').on('click', '[data-day-undo]', function (e) {
+        e.preventDefault();
+        const ts = Number($(this).attr('data-day-undo'));
+        undoDayChange(ts);
+        $('#scene_panel_day_toast').removeClass('is-open');
+    });
+    $('#scene_panel_modal').on('click', '[data-day-dismiss]', (e) => {
+        e.preventDefault();
+        setDayNotice(null);
+    });
+    $(document).on('click', '#scene_panel_day_toast [data-day-undo]', function (e) {
+        e.preventDefault();
+        const ts = Number($(this).attr('data-day-undo'));
+        undoDayChange(ts);
+        $('#scene_panel_day_toast').removeClass('is-open');
+    });
+    $(document).on('click', '#scene_panel_day_toast [data-day-toast-close]', (e) => {
+        e.preventDefault();
+        $('#scene_panel_day_toast').removeClass('is-open');
+    });
+    $(document).on('click', '#scene_panel_day_toast [data-pending-accept]', (e) => {
+        e.preventDefault();
+        acceptPendingDay();
+        $('#scene_panel_day_toast').removeClass('is-open');
+    });
+    $(document).on('click', '#scene_panel_day_toast [data-pending-decline]', (e) => {
+        e.preventDefault();
+        declinePendingDay();
+        $('#scene_panel_day_toast').removeClass('is-open');
+    });
+    $('#scene_panel_modal').on('click', '#scene_panel_day_accept', () => acceptPendingDay());
+    $('#scene_panel_modal').on('click', '#scene_panel_day_decline', () => declinePendingDay());
+
+    // Режим контроля времени
+    $panel.on('change', '#scene_panel_time_mode', (e) => {
+        const mode = String(e.target.value || 'auto');
+        getSettings().timeMode = ['auto', 'ask', 'manual'].includes(mode) ? mode : 'auto';
+        try {
+            saveSettings();
+        } catch (err) {
+            /* ignore */
+        }
+    });
+
+    // Лента времени: клик по точке ведёт к сообщению
+    $('#scene_panel_modal').on('click', '.scene-tl-item', function () {
+        jumpToMessage(Number($(this).attr('data-tl-msg')));
+    });
+    $('#scene_panel_modal').on('click', '#scene_panel_timeline_refresh', () => renderTimeline());
+    $('#scene_panel_modal').on('click', '#scene_panel_timeline_clear', () => {
+        chat_metadata[TIMELINE_KEY] = [];
+        renderTimeline();
+        commit();
+    });
 
     // Переключатель языков панели
     $('#scene_panel_langs').on('click', '.scene-panel-lang', function () {
@@ -2841,8 +3699,8 @@ function bindEvents() {
     });
     $panel.on('click', '#scene_panel_session_minus_hour', () => shiftSessionHour(-1));
     $panel.on('click', '#scene_panel_session_plus_hour', () => shiftSessionHour(1));
-    $panel.on('click', '#scene_panel_session_minus_day', () => shiftSessionDay(-1));
-    $panel.on('click', '#scene_panel_session_plus_day', () => shiftSessionDay(1));
+    $panel.on('click', '#scene_panel_session_minus_day', () => shiftDay(-1));
+    $panel.on('click', '#scene_panel_session_plus_day', () => shiftDay(1));
 
     const $float = $('#scene_panel_float');
     $float.on('click', '#scene_panel_float_day_plus', () => shiftDay(1));
@@ -2889,6 +3747,7 @@ jQuery(async () => {
         const panelHtml = PANEL_HTML;
         mountModal(panelHtml);
         mountTopButton();
+        mountTopClock();
 
         const floatHtml = await renderExtensionTemplateAsync(EXT_NAME, 'floating');
         $('body').append(floatHtml);
@@ -2912,8 +3771,6 @@ jQuery(async () => {
         bindEvents();
         enableDrag();
         initPanelSlider();
-        mountFab();
-        initFab();
         initKeyboardGuard();
         applyLanguage();
         // Страховка: CHAT_CHANGED мог сработать до того, как расширение повесило
@@ -2949,6 +3806,9 @@ jQuery(async () => {
             delete chat_metadata[BEFORE_KEY];
             sanitizeChatTags();
             getState();
+            setPendingDay(null);
+            setDayNotice(null);
+            hideDayToast();
             refresh();
             syncPrompt();
             setTimeout(() => {
@@ -2972,14 +3832,17 @@ jQuery(async () => {
             }
             syncPrompt();
         });
+        if (event_types.MESSAGE_DELETED) {
+            eventSource.on(event_types.MESSAGE_DELETED, (messageId) => {
+                removeTimelineEntry(messageId);
+            });
+        }
         eventSource.on(event_types.MESSAGE_SENT, () => refresh());
 
         window.addEventListener('focus', () => refresh());
         window.addEventListener('resize', () => {
             applyMobileMode();
             applyFloatPos();
-            applyMessFabPos();
-            if (isDesktopLayout() && panelPage !== 0) setPanelPage(0);
         });
         document.addEventListener('visibilitychange', () => {
             if (!document.hidden) refresh();
