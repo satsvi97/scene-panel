@@ -2548,3 +2548,23 @@ body.sp-mobile .scene-panel-float .scene-panel-float-empty {
         transform: none !important;
     }
 }
+
+/* ---- 0.17.5: компактная карточка вместо раскрывающегося списка ---- */
+.scene-panel-wrap.scene-panel-teaser {
+    box-sizing: border-box;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+.scene-panel-teaser-head { display: flex; align-items: center; gap: 8px; }
+.scene-panel-teaser-head b { letter-spacing: 0.06em; font-size: 0.95em; }
+.scene-panel-teaser .scene-panel-day { margin-left: auto; }
+.scene-panel-teaser .scene-panel-actions { margin: 0; }
+.scene-panel-teaser .scene-panel-actions .menu_button {
+    width: 100%;
+    text-align: center;
+    padding: 6px 12px;
+    box-sizing: border-box;
+}
+.scene-panel-teaser .checkbox_label { margin: 0; }
+.scene-panel-teaser .scene-panel-hint { font-size: 0.78em; opacity: 0.65; line-height: 1.35; }
