@@ -41,6 +41,41 @@ let tagSeen = 0;
 let lastTagPreview = '';
 let lastTagPattern = -1;
 
+// ---- Морфинг текста и reduced-motion ----
+const SP_MOTION_QUERY = '(prefers-reduced-motion: reduce)';
+function spPrefersReduced() {
+    try { return window.matchMedia(SP_MOTION_QUERY).matches; } catch (e) { return false; }
+}
+
+function spSetText(el, text, ms) {
+    const node = el && el.jquery ? el[0] : (typeof el === 'string' ? document.querySelector(el) : el);
+    if (!node) return;
+    const next = String(text == null ? '' : text);
+    if (node.textContent === next) return;
+    if (spPrefersReduced() || typeof node.animate !== 'function') {
+        node.textContent = next;
+        return;
+    }
+    const duration = ms || 170;
+    const token = String((Number(node.dataset.spMorphToken) || 0) + 1);
+    node.dataset.spMorphToken = token;
+    const out = node.animate(
+        [{ opacity: 1, filter: 'blur(0)', transform: 'translateY(0)' }, { opacity: 0, filter: 'blur(3px)', transform: 'translateY(-2px)' }],
+        { duration: Math.round(duration * 0.5), easing: 'ease-in', fill: 'forwards' },
+    );
+    out.finished.then(() => {
+        if (node.dataset.spMorphToken !== token) return;
+        node.textContent = next;
+        const back = node.animate(
+            [{ opacity: 0, filter: 'blur(3px)', transform: 'translateY(2px)' }, { opacity: 1, filter: 'blur(0)', transform: 'translateY(0)' }],
+            { duration: Math.round(duration * 0.7), easing: 'cubic-bezier(.22,1,.36,1)' },
+        );
+        back.finished.then(() => { if (node.dataset.spMorphToken === token && out.cancel) out.cancel(); }).catch(() => {});
+    }).catch(() => {
+        if (node.dataset.spMorphToken === token) node.textContent = next;
+    });
+}
+
 // Ищет служебный тег в тексте сообщения (несколько поддерживаемых вариантов)
 function findSceneTag(text) {
     if (typeof text !== 'string' || !text) return null;
@@ -417,6 +452,7 @@ const PANEL_HTML = `<div class="scene-panel-slider" id="scene_panel_slider">
         <div class="scene-timeline-toolbar">
           <div class="menu_button" id="scene_panel_timeline_refresh" data-sp-i18n="timelineRefresh">обновить</div>
           <div class="menu_button" id="scene_panel_timeline_clear" data-sp-i18n="timelineClear">очистить</div>
+          <input id="scene_panel_timeline_search" type="search" class="text_pole scene-tl-search" placeholder="поиск по ленте…" aria-label="Поиск по ленте времени" autocomplete="off">
         </div>
         <div id="scene_panel_timeline" class="scene-timeline"></div>
         <div class="scene-panel-credit">by ✦ Selena's Tavern ✦</div>
@@ -1255,10 +1291,11 @@ function renderSceneClock(state) {
     $clock.attr('data-sp-style', style);
     $clock.attr('aria-label', t('clockTitle') + ': ' + info.timeText + ', ' + info.dayText + ', ' + info.phaseLabel);
     const $time = $('#scene_panel_clock_time');
-    $time.text((info.approximate ? '≈' : '') + info.timeText).toggleClass('is-approx', info.approximate);
-    $('#scene_panel_clock_day').text(info.dayText);
-    $('#scene_panel_clock_phase').text(info.phaseIcon + ' ' + info.phaseLabel);
-    $('#scene_panel_clock_sub').text(info.sub);
+    spSetText($time, (info.approximate ? '≈' : '') + info.timeText);
+    $time.toggleClass('is-approx', info.approximate);
+    spSetText('#scene_panel_clock_day', info.dayText);
+    spSetText('#scene_panel_clock_phase', info.phaseIcon + ' ' + info.phaseLabel);
+    spSetText('#scene_panel_clock_sub', info.sub);
     $clock.closest('.scene-clock-field').find('.scene-clock-mode').each(function () {
         const on = $(this).attr('data-clock-style') === style;
         $(this).toggleClass('is-active', on).attr('aria-pressed', on ? 'true' : 'false');
@@ -1738,18 +1775,23 @@ function renderTimeline() {
     targets.forEach((id) => {
         const root = document.getElementById(id);
         if (!root) return;
+        const query = String(document.getElementById('scene_panel_timeline_search')?.value || '').trim().toLowerCase();
+        const visible = query
+            ? lists.filter((entry) => [entry.event, entry.place, entry.time, entry.clock, ...(Array.isArray(entry.present) ? entry.present : [])]
+                .filter(Boolean).join(' ').toLowerCase().includes(query))
+            : lists;
         root.innerHTML = '';
-        if (lists.length === 0) {
+        if (visible.length === 0) {
             const empty = document.createElement('div');
             empty.className = 'scene-panel-hint';
-            empty.textContent = t('timelineEmpty');
+            empty.textContent = lists.length ? t('timelineEmpty') : t('timelineEmpty');
             root.appendChild(empty);
             return;
         }
         let prev = null;
-        lists.forEach((entry, idx) => {
+        visible.forEach((entry, idx) => {
             const day = Number(entry.day) || 1;
-            const isLast = idx === lists.length - 1;
+            const isLast = idx === visible.length - 1;
             if (!prev || day !== Number(prev.day)) {
                 const div = document.createElement('div');
                 div.className = 'scene-tl-divider';
@@ -1868,24 +1910,28 @@ function syncPrompt() {
 }
 
 function renderCalendar(targetId) {
-    const $root = $('#' + targetId);
-    if ($root.length === 0) return;
+    const root = document.getElementById(targetId);
+    if (!root) return;
     const state = getState();
     const dom = dayOfMonth(state);
 
-    $root.find('.scene-cal-title').text(monthTitle(state));
-    const $grid = $root.find('.scene-cal-grid').empty();
+    const titleEl = root.querySelector('.scene-cal-title');
+    if (titleEl) spSetText(titleEl, monthTitle(state));
+    // Пересобираем сетку только когда реально сменился месяц/сегодняшний день.
+    const sig = state.monthLabel + '|' + state.daysInMonth + '|' + dom;
+    if (root.dataset.spCalSig === sig) return;
+    root.dataset.spCalSig = sig;
+    const grid = root.querySelector('.scene-cal-grid');
+    if (!grid) return;
+    const frag = document.createDocumentFragment();
     for (let d = 1; d <= state.daysInMonth; d++) {
-        const classes = ['scene-cal-day'];
-        if (d === dom) classes.push('is-today');
-        if (d > dom) classes.push('is-future');
-        $grid.append(
-            $('<div>')
-                .addClass(classes.join(' '))
-                .attr('data-cal-day', String(d))
-                .text(String(d)),
-        );
+        const day = document.createElement('div');
+        day.className = 'scene-cal-day' + (d === dom ? ' is-today' : '') + (d > dom ? ' is-future' : '');
+        day.setAttribute('data-cal-day', String(d));
+        day.textContent = String(d);
+        frag.appendChild(day);
     }
+    grid.replaceChildren(frag);
 }
 
 function renderFloating() {
@@ -1898,11 +1944,11 @@ function renderFloating() {
     $float.show();
     applyFloatPos();
     const state = getState();
-    $float.find('#scene_panel_float_day').text(t('day') + ' ' + state.day);
-    $float.find('#scene_panel_float_place').text(state.place || '—');
-    $float.find('#scene_panel_float_when').text([state.timeOfDay, state.weather].filter(Boolean).join(' · '));
-    $float.find('#scene_panel_float_present').text(state.present.length > 0 ? state.present.join(' · ') : '—');
-    $float.find('#scene_panel_float_mood').text(state.mood || '');
+    spSetText($float.find('#scene_panel_float_day'), t('day') + ' ' + state.day);
+    spSetText($float.find('#scene_panel_float_place'), state.place || '—');
+    spSetText($float.find('#scene_panel_float_when'), [state.timeOfDay, state.weather].filter(Boolean).join(' · '));
+    spSetText($float.find('#scene_panel_float_present'), state.present.length > 0 ? state.present.join(' · ') : '—');
+    spSetText($float.find('#scene_panel_float_mood'), state.mood || '');
     const $open = $float.find('#scene_panel_float_open').empty();
     if (state.open.length === 0) {
         $open.append($('<div>').addClass('scene-panel-float-empty').text(t('noThreads')));
@@ -1926,13 +1972,13 @@ function refresh() {
                 if ($(this).val() !== text) $(this).val(text);
             }
         });
-        $('#scene_panel_day_label').text(t('day') + ' ' + state.day);
-        $('#scene_panel_day_compact').text(t('day') + ' ' + state.day);
+        spSetText('#scene_panel_day_label', t('day') + ' ' + state.day);
+        spSetText('#scene_panel_day_compact', t('day') + ' ' + state.day);
         const locked = isLocked('place');
         const lockKey = locked ? 'unlockPlace' : 'lockPlace';
-        $('#scene_panel_lock_place')
-            .text(locked ? '🔒' : '🔓')
-            .toggleClass('is-locked', locked)
+        const $lock = $('#scene_panel_lock_place');
+        spSetText($lock, locked ? '🔒' : '🔓');
+        $lock.toggleClass('is-locked', locked)
             .attr('data-sp-title', lockKey)
             .attr('title', t(lockKey));
         $('#scene_panel_enabled').prop('checked', isEnabled());
@@ -1950,7 +1996,7 @@ function refresh() {
         $panel.find('#scene_panel_mobile').prop('checked', !!getSettings().mobile);
         $panel.find('#scene_panel_top_clock').prop('checked', getSettings().topClock !== false);
         $panel.find('#scene_panel_theme').val(getSettings().theme);
-        $panel.find('#scene_panel_elapsed_display').text(elapsedTimeString(state));
+        spSetText($panel.find('#scene_panel_elapsed_display'), elapsedTimeString(state));
         renderSceneClock(state);
         const customText = Object.entries(state.custom || {}).map(([k, v]) => k + '=' + v).join('\n');
         const $custom = $panel.find('#scene_panel_custom');
@@ -2632,9 +2678,9 @@ function renderTopClock() {
     const info = sceneClockInfo(state);
     const timeText = (info.approximate ? '≈' : '') + info.timeText;
     const dateText = topClockDateText(state, info);
-    $bar.find('#scene_panel_topclock_phase').text(info.phaseIcon);
-    $bar.find('#scene_panel_topclock_time').text(timeText);
-    $bar.find('#scene_panel_topclock_date').text(dateText);
+    spSetText($bar.find('#scene_panel_topclock_phase'), info.phaseIcon);
+    spSetText($bar.find('#scene_panel_topclock_time'), timeText);
+    spSetText($bar.find('#scene_panel_topclock_date'), dateText);
     const label = t('clockTitle') + ': ' + timeText + ' · ' + dateText + ' — ' + t('topClockOpen');
     $bar.attr('title', label).attr('aria-label', label);
 }
@@ -2703,6 +2749,7 @@ function initPanelSlider() {
     let dx = 0;
     let active = false;
     let locked = null;
+    let width = 0;
     const pageWidth = 100 / PANEL_PAGES;
 
     el.addEventListener('pointerdown', (e) => {
@@ -2713,6 +2760,7 @@ function initPanelSlider() {
         dx = 0;
         locked = null;
         active = true;
+        width = el.clientWidth || 1; // кэш: не читаем layout в pointermove
         track.classList.add('is-dragging');
         try {
             el.setPointerCapture(e.pointerId);
@@ -2733,7 +2781,7 @@ function initPanelSlider() {
         if (locked !== 'x') return;
         dx = mx;
         const base = -panelPage * pageWidth;
-        const shift = (dx / Math.max(1, el.clientWidth)) * pageWidth;
+        const shift = (dx / Math.max(1, width)) * pageWidth;
         const pos = Math.max(-(PANEL_PAGES - 1) * pageWidth, Math.min(0, base + shift));
         track.style.transform = 'translateX(' + pos + '%)';
         e.preventDefault();
@@ -2951,7 +2999,8 @@ async function rebuildSceneFromContext() {
     }
 
     rebuildBusy = true;
-    $btn.addClass('is-busy').text(t('diagRebuildBusy'));
+    let outcome = 'error';
+    $btn.addClass('is-busy').attr('data-sp-state', 'busy').attr('aria-busy', 'true').text(t('diagRebuildBusy'));
     try {
         const { system, prompt } = buildRebuildPrompt(messages, stateLineForRebuild(getState()));
         const raw = await quietGenerate(prompt, system);
@@ -2995,13 +3044,29 @@ async function rebuildSceneFromContext() {
         applyWeatherEffect();
         applyAuraEffect(true, Boolean(custom && hasAuraField(custom)));
         setDiagParts([{ key: 'diagRebuildOk', vars: { n: messages.length, fields } }]);
+        outcome = 'done';
     } catch (e) {
         console.warn('[scene-panel] rebuild failed', e);
         setDiagParts([{ key: 'diagRebuildFail', vars: { error: e?.message || String(e) } }]);
     } finally {
         rebuildBusy = false;
-        $btn.removeClass('is-busy').text(t('diagRebuild'));
+        $btn.removeClass('is-busy').attr('aria-busy', 'false').text(t('diagRebuild'));
+        setSpButtonState($btn[0], outcome);
         renderStatus();
+    }
+}
+
+// Кольцо → галочка/крестик: краткое состояние на кнопке (SVG-иконка рисуется CSS-псевдослоем).
+function setSpButtonState(el, state, holdMs) {
+    if (!el) return;
+    let timer = Number(el.dataset.spStateTimer || 0);
+    if (timer) clearTimeout(timer);
+    el.dataset.spState = state;
+    if (state === 'done' || state === 'error') {
+        timer = window.setTimeout(() => {
+            if (el.dataset.spState === state) el.dataset.spState = 'idle';
+        }, holdMs || 1200);
+        el.dataset.spStateTimer = String(timer);
     }
 }
 
@@ -3227,6 +3292,10 @@ function enableDrag() {
     let origX = 0;
     let origY = 0;
     let dragging = false;
+    let w = 0;
+    let h = 0;
+    let raf = 0;
+    let lastEvt = null;
 
     head.addEventListener('pointerdown', (e) => {
         if (e.target.closest('.scene-panel-float-btn')) return;
@@ -3235,8 +3304,11 @@ function enableDrag() {
         startY = e.clientY;
         origX = rect.left;
         origY = rect.top;
+        w = rect.width || el.offsetWidth;
+        h = rect.height || el.offsetHeight;
         dragging = true;
         floatDragDist = 0;
+        el.classList.add('is-dragging');
         try {
             head.setPointerCapture(e.pointerId);
         } catch (err) {
@@ -3244,23 +3316,34 @@ function enableDrag() {
         }
     });
 
-    head.addEventListener('pointermove', (e) => {
-        if (!dragging) return;
-        floatDragDist = Math.max(floatDragDist, Math.abs(e.clientX - startX) + Math.abs(e.clientY - startY));
-        const w = el.offsetWidth;
-        const h = el.offsetHeight;
-        const x = Math.max(0, Math.min(window.innerWidth - w - 4, origX + (e.clientX - startX)));
-        const y = Math.max(0, Math.min(window.innerHeight - h - 4, origY + (e.clientY - startY)));
+    function applyDrag() {
+        raf = 0;
+        if (!dragging || !lastEvt) return;
+        const ev = lastEvt;
+        lastEvt = null;
+        floatDragDist = Math.max(floatDragDist, Math.abs(ev.clientX - startX) + Math.abs(ev.clientY - startY));
+        const x = Math.max(0, Math.min(window.innerWidth - w - 4, origX + (ev.clientX - startX)));
+        const y = Math.max(0, Math.min(window.innerHeight - h - 4, origY + (ev.clientY - startY)));
         el.style.left = x + 'px';
         el.style.top = y + 'px';
         el.style.right = 'auto';
         el.style.bottom = 'auto';
+    }
+
+    head.addEventListener('pointermove', (e) => {
+        if (!dragging) return;
+        // позиция обновляется раз в кадр, размеры закэшированы на pointerdown
+        lastEvt = e;
+        if (!raf) raf = requestAnimationFrame(applyDrag);
         e.preventDefault();
     });
 
     const stop = (e) => {
         if (!dragging) return;
+        if (raf) { cancelAnimationFrame(raf); raf = 0; }
+        if (lastEvt) applyDrag();
         dragging = false;
+        el.classList.remove('is-dragging');
         const rect = el.getBoundingClientRect();
         let left = rect.left;
         // на телефоне прилипаем к ближайшему краю
@@ -3405,7 +3488,7 @@ function bindEvents() {
         const state = getState();
         state.timeOfDay = String(this.value ?? '');
         syncClockFromSceneText(state);
-        $panel.find('#scene_panel_elapsed_display').text(elapsedTimeString(state));
+        spSetText($panel.find('#scene_panel_elapsed_display'), elapsedTimeString(state));
         renderSceneClock(state);
         renderTimeHints();
         commit();
@@ -3587,14 +3670,17 @@ function bindEvents() {
     });
 
     // Копирует ТОЛЬКО инструкцию (без состояния сцены), чтобы Author's Note не «замораживал» день
-    $panel.on('click', '#scene_panel_copy_prompt', async () => {
+    $panel.on('click', '#scene_panel_copy_prompt', async function () {
         const text = sceneInstructionText();
+        const el = this;
         try {
             await navigator.clipboard.writeText(text);
             setDiagParts([{ key: 'copyOk' }]);
+            setSpButtonState(el, 'done', 1100);
         } catch (err) {
             console.log('[scene-panel] instruction:\n' + text);
             setDiagParts([{ key: 'copyFail' }]);
+            setSpButtonState(el, 'error', 1100);
         }
     });
 
@@ -3665,6 +3751,7 @@ function bindEvents() {
         jumpToMessage(Number($(this).attr('data-tl-msg')));
     });
     $('#scene_panel_modal').on('click', '#scene_panel_timeline_refresh', () => renderTimeline());
+    $('#scene_panel_modal').on('input', '#scene_panel_timeline_search', () => renderTimeline());
     $('#scene_panel_modal').on('click', '#scene_panel_timeline_clear', () => {
         chat_metadata[TIMELINE_KEY] = [];
         renderTimeline();
