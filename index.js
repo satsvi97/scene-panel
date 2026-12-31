@@ -3828,7 +3828,13 @@ function bindEvents() {
 jQuery(async () => {
     try {
         const compactHtml = await renderExtensionTemplateAsync(EXT_NAME, 'settings');
-        $('#extensions_settings2').append(compactHtml);
+        // В ST 1.20 у шторки фонов есть скрытая копия страницы со своим
+        // #extensions_settings2 — берём настоящий блок расширений.
+        const holder = Array.from(document.querySelectorAll('#top-settings-holder'))
+            .find((h) => h.parentElement === document.body);
+        const extBtn = holder && Array.from(holder.children).find((c) => c.id === 'extensions-settings-button');
+        const host = (extBtn && extBtn.querySelector('#extensions_settings2')) || document.getElementById('extensions_settings2');
+        jQuery(host).append(compactHtml);
 
         // Панель берём из встроенной разметки — не зависит от кэша panel.html
         const panelHtml = PANEL_HTML;
